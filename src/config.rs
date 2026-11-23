@@ -9,6 +9,7 @@ pub struct AppConfig {
     pub port: u16,
     pub static_root: PathBuf,
     pub strict_json_schema: bool,
+    pub redact_api_key: bool,
 }
 
 impl AppConfig {
@@ -41,6 +42,12 @@ impl AppConfig {
                         "1" | "true" | "yes" | "on"
                     )
                 }),
+            redact_api_key: std::env::var("AI_REDACT_API_KEY").ok().is_none_or(|value| {
+                !matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "0" | "false" | "no" | "off"
+                )
+            }),
         }
     }
 }

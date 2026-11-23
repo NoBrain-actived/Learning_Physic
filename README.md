@@ -43,7 +43,13 @@ AI_STRICT_JSON_SCHEMA=false
 PORT=3000
 ```
 
-Chạy `cargo run --release` thay vì `scripts/start.ps1` để dùng cấu hình cloud trong `.env`. Endpoint phải hỗ trợ `POST /chat/completions` và `response_format: {"type":"json_object"}`. `AI_STRICT_JSON_SCHEMA=true` chỉ nên bật cho provider hỗ trợ JSON Schema như llama.cpp. Không có khóa, giao diện vẫn tải cảnh mẫu tại `/api/demo`. Nếu provider lỗi hoặc JSON không hợp lệ, server trả lỗi thật và không thay thế bằng cảnh mẫu.
+Sau khi điền `.env`, chạy script cloud để cài dependency, tạo `web/dist`, build Rust và khởi động ứng dụng:
+
+```powershell
+.\scripts\start-cloud.ps1
+```
+
+Endpoint phải hỗ trợ `POST /chat/completions` và `response_format: {"type":"json_object"}`. `AI_STRICT_JSON_SCHEMA=true` chỉ nên bật cho provider hỗ trợ JSON Schema như llama.cpp. `AI_REDACT_API_KEY=true` giữ cơ chế chống phản chiếu khóa cho cloud; launcher local tự tắt riêng kiểm tra này vì chuỗi `local` không phải bí mật. Không có khóa, giao diện vẫn tải cảnh mẫu tại `/api/demo`. Nếu provider lỗi hoặc JSON không hợp lệ, server trả lỗi thật và không thay thế bằng cảnh mẫu.
 
 ## Phát triển
 

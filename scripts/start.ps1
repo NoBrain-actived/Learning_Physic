@@ -8,6 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
+Import-Module (Join-Path $PSScriptRoot 'LocalAiEnvironment.psm1') -Force
 
 $server = Join-Path $IContentRoot 'ai\engines\llama-b12223\llama-server.exe'
 $model = Join-Path $IContentRoot 'ai\models\Qwen3-4B-Q4_K_M.gguf'
@@ -57,7 +58,7 @@ $llama = $null
 try {
     Write-Host "Đang nạp Qwen3 4B từ iContent (lần đầu có thể mất 20–40 giây)..."
     $quotedModel = '"' + $model + '"'
-    $llamaArgs = @('-m', $quotedModel, '--host', '127.0.0.1', '--port', "$AiPort", '-c', '8192', '-np', '1', '--no-webui')
+    $llamaArgs = @('-m', $quotedModel, '--host', '127.0.0.1', '--port', "$AiPort", '-c', '8192', '-np', '1', '--no-webui', '--cors-origins', 'localhost')
     $llama = Start-Process -FilePath $server -ArgumentList $llamaArgs -WorkingDirectory (Split-Path $server) `
         -WindowStyle Hidden -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
 
@@ -77,17 +78,20 @@ try {
     }
     if (-not $ready) { throw 'Qwen local khởi động quá 3 phút. Xem logs\qwen-local.stderr.log.' }
 
-    $env:AI_API_KEY = 'local'
-    $env:AI_BASE_URL = "http://127.0.0.1:$AiPort/v1"
-    $env:AI_MODEL = 'Qwen3-4B-Q4_K_M'
-    $env:AI_TIMEOUT_SECONDS = '600'
-    $env:AI_STRICT_JSON_SCHEMA = 'true'
-    $env:PORT = "$AppPort"
-
     Write-Host "Qwen3 4B sẵn sàng tại http://127.0.0.1:$AiPort"
     Write-Host "Physics Studio: http://127.0.0.1:$AppPort"
-    & (Join-Path $PSScriptRoot '..\target\release\physics-studio-rust.exe')
-    if ($LASTEXITCODE -ne 0) { throw "Physics Studio dừng với mã $LASTEXITCODE." }
+    Invoke-WithTemporaryEnvironment -Variables @{
+        AI_API_KEY = 'local'
+        AI_BASE_URL = "http://127.0.0.1:$AiPort/v1"
+        AI_MODEL = 'Qwen3-4B-Q4_K_M'
+        AI_TIMEOUT_SECONDS = '600'
+        AI_STRICT_JSON_SCHEMA = 'true'
+        AI_REDACT_API_KEY = 'false'
+        PORT = "$AppPort"
+    } -Action {
+        & (Join-Path $PSScriptRoot '..\target\release\physics-studio-rust.exe')
+        if ($LASTEXITCODE -ne 0) { throw "Physics Studio dừng với mã $LASTEXITCODE." }
+    }
 } finally {
     if ($null -ne $llama -and -not $llama.HasExited) {
         Stop-Process -Id $llama.Id -Force

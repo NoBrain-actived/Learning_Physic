@@ -40,11 +40,19 @@ fn config(key: Option<&str>) -> AppConfig {
         port: 3000,
         static_root: PathBuf::from("web/dist"),
         strict_json_schema: false,
+        redact_api_key: true,
     }
 }
 
 async fn send_with_provider(provider: Arc<dyn AiProvider>, key: &str) -> (StatusCode, String) {
-    let app = app_router(AppState::new(config(Some(key))).with_provider(provider));
+    send_with_state_and_provider(AppState::new(config(Some(key))), provider).await
+}
+
+async fn send_with_state_and_provider(
+    state: AppState,
+    provider: Arc<dyn AiProvider>,
+) -> (StatusCode, String) {
+    let app = app_router(state.with_provider(provider));
     let request = Request::builder()
         .method("POST")
         .uri("/api/analyze")
@@ -230,6 +238,20 @@ async fn successful_provider_content_and_model_cannot_reflect_api_key() {
 }
 
 #[tokio::test]
+async fn managed_local_placeholder_is_not_treated_as_a_secret() {
+    let mut cfg = config(Some("local"));
+    cfg.redact_api_key = false;
+    let provider = Arc::new(StubProvider {
+        result: Ok(ProviderResponse {
+            model: "Qwen3-4B-Q4_K_M".to_owned(),
+            content: provider_content().replace("Con lắc đơn", "Mô phỏng local"),
+        }),
+    });
+    let (status, body) = send_with_state_and_provider(AppState::new(cfg), provider).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
 async fn oversized_injected_provider_content_is_rejected() {
     let response = ProviderResponse {
         model: "safe".to_owned(),
@@ -291,19 +313,34 @@ async fn http_provider_sends_the_complete_scene_contract() {
         schema["properties"]["scene"]["anyOf"][1]["properties"]["entities"]["type"],
         "array"
     );
-    let entity_schema =
-        &schema["properties"]["scene"]["anyOf"][1]["properties"]["entities"]["items"];
-    let conditional_rules = entity_schema["allOf"]
-        .as_array()
-        .expect("entity shape rules");
-    assert!(conditional_rules.iter().any(|rule| {
-        rule["if"]["properties"]["shape"]["enum"] == json!(["line", "polyline"])
-            && rule["then"]["required"] == json!(["points"])
-    }));
-    assert!(conditional_rules.iter().any(|rule| {
-        rule["if"]["properties"]["shape"]["enum"] == json!(["box", "cylinder"])
-            && rule["then"]["required"] == json!(["height"])
-    }));
+    let variants =
+        schema["properties"]["scene"]["anyOf"][1]["properties"]["entities"]["items"]["oneOf"]
+            .as_array()
+            .expect("shape-specific entity variants");
+    for shape in ["line", "polyline"] {
+        let variant = variants
+            .iter()
+            .find(|item| item["properties"]["shape"]["const"] == shape)
+            .unwrap();
+        assert!(
+            variant["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("points"))
+        );
+    }
+    for shape in ["box", "cylinder"] {
+        let variant = variants
+            .iter()
+            .find(|item| item["properties"]["shape"]["const"] == shape)
+            .unwrap();
+        assert!(
+            variant["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("height"))
+        );
+    }
     let prompt = body["messages"][0]["content"].as_str().unwrap();
     for required in [
         "visualPlan",

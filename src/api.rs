@@ -179,23 +179,28 @@ fn scene_response_schema() -> Value {
             {"type": "object", "properties": {"kind": {"const": "keyframes"}, "frames": {"type": "array", "minItems": 2, "maxItems": 300, "items": {"type": "object", "properties": {"t": {"type": "number"}, "x": {"type": "number"}, "y": {"type": "number"}, "z": {"type": "number"}}, "required": ["t", "x", "y", "z"], "additionalProperties": false}}}, "required": ["kind", "frames"], "additionalProperties": false}
         ]
     });
-    let entity = json!({
-        "type": "object",
-        "properties": {
+    let entity_properties = json!({
             "id": {"type": "string", "minLength": 1}, "label": {"type": "string"},
-            "shape": {"enum": ["sphere", "box", "cylinder", "line", "polyline", "text"]},
+            "shape": {"type": "string"},
             "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
             "size": {"type": "number", "exclusiveMinimum": 0}, "height": {"type": "number", "exclusiveMinimum": 0},
             "position": vector(), "motion": motion, "trail": {"type": "boolean"},
             "points": {"type": "array", "minItems": 2, "maxItems": 300, "items": vector()}
-        },
-        "required": ["id", "label", "shape", "color", "size", "position", "motion", "trail"],
-        "allOf": [
-            {"if": {"properties": {"shape": {"enum": ["line", "polyline"]}}}, "then": {"required": ["points"]}},
-            {"if": {"properties": {"shape": {"enum": ["box", "cylinder"]}}}, "then": {"required": ["height"]}}
-        ],
-        "additionalProperties": false
     });
+    let entity_variant = |shape: &str, extra_required: &[&str]| {
+        let mut properties = entity_properties.clone();
+        properties["shape"] = json!({"const": shape});
+        let mut required = vec![
+            "id", "label", "shape", "color", "size", "position", "motion", "trail",
+        ];
+        required.extend_from_slice(extra_required);
+        json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
+    };
+    let entity = json!({"oneOf": [
+        entity_variant("sphere", &[]), entity_variant("text", &[]),
+        entity_variant("box", &["height"]), entity_variant("cylinder", &["height"]),
+        entity_variant("line", &["points"]), entity_variant("polyline", &["points"])
+    ]});
     let bounds = json!({
         "type": "object",
         "properties": {"xMin": {"type": "number"}, "xMax": {"type": "number"}, "yMin": {"type": "number"}, "yMax": {"type": "number"}, "zMin": {"type": "number"}, "zMax": {"type": "number"}},
@@ -307,11 +312,12 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
         }
     };
     if provider_response.content.len() > MAX_PROVIDER_BYTES
-        || state.config.api_key.as_deref().is_some_and(|key| {
-            !key.is_empty()
-                && (provider_response.content.contains(key)
-                    || provider_response.model.contains(key))
-        })
+        || (state.config.redact_api_key
+            && state.config.api_key.as_deref().is_some_and(|key| {
+                !key.is_empty()
+                    && (provider_response.content.contains(key)
+                        || provider_response.model.contains(key))
+            }))
     {
         return error(
             StatusCode::BAD_GATEWAY,

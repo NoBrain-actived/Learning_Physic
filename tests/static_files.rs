@@ -18,6 +18,7 @@ fn state(root: &Path) -> AppState {
         port: 3000,
         static_root: root.to_path_buf(),
         strict_json_schema: false,
+        redact_api_key: true,
     })
 }
 
