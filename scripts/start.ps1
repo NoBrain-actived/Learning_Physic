@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$IContentRoot = $(if ($env:ICONTENT_ROOT) { $env:ICONTENT_ROOT } else { 'D:\Youtube\Tools\iContent-0.6.1\iContent' }),
     [int]$AiPort = 11435,
     [int]$AppPort = 3000,

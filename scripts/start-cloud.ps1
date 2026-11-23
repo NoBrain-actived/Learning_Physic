@@ -1,4 +1,4 @@
-param([switch]$BuildOnly)
+﻿param([switch]$BuildOnly)
 
 $ErrorActionPreference = 'Stop'
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
