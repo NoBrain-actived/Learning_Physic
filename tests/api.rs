@@ -39,6 +39,7 @@ fn config(key: Option<&str>) -> AppConfig {
         timeout_seconds: 30,
         port: 3000,
         static_root: PathBuf::from("web/dist"),
+        strict_json_schema: false,
     }
 }
 
@@ -260,11 +261,35 @@ async fn http_provider_sends_the_complete_scene_contract() {
     tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
     let mut cfg = config(Some("secret"));
     cfg.base_url = format!("http://{address}");
+    cfg.strict_json_schema = true;
     HttpAiProvider::new()
         .analyze(&cfg, "Một vật rơi tự do từ độ cao hai mươi mét.")
         .await
         .unwrap();
     let body = captured.lock().unwrap();
+    assert_eq!(body["response_format"]["type"], "json_schema");
+    assert_eq!(
+        body["response_format"]["json_schema"]["name"],
+        "physics_scene"
+    );
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+    let schema = &body["response_format"]["json_schema"]["schema"];
+    assert!(
+        schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("analysis"))
+    );
+    assert!(
+        schema["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("scene"))
+    );
+    assert_eq!(
+        schema["properties"]["scene"]["anyOf"][1]["properties"]["entities"]["type"],
+        "array"
+    );
     let prompt = body["messages"][0]["content"].as_str().unwrap();
     for required in [
         "visualPlan",
@@ -278,6 +303,31 @@ async fn http_provider_sends_the_complete_scene_contract() {
             "missing {required} in system prompt"
         );
     }
+}
+
+#[tokio::test]
+async fn http_provider_keeps_json_object_for_generic_providers() {
+    let captured = Arc::new(Mutex::new(Value::Null));
+    let seen = captured.clone();
+    let upstream = axum::Router::new().route("/chat/completions", axum::routing::post(move |Json(body): Json<Value>| {
+        let seen = seen.clone();
+        async move {
+            *seen.lock().unwrap() = body;
+            Json(json!({"model":"upstream", "choices":[{"message":{"content": provider_content()}}]}))
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let mut cfg = config(Some("secret"));
+    cfg.base_url = format!("http://{address}");
+    HttpAiProvider::new()
+        .analyze(&cfg, "Một vật rơi tự do từ độ cao hai mươi mét.")
+        .await
+        .unwrap();
+    let body = captured.lock().unwrap();
+    assert_eq!(body["response_format"], json!({"type": "json_object"}));
+    assert!(body.get("chat_template_kwargs").is_none());
 }
 
 #[tokio::test]

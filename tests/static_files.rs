@@ -17,6 +17,7 @@ fn state(root: &Path) -> AppState {
         timeout_seconds: 30,
         port: 3000,
         static_root: root.to_path_buf(),
+        strict_json_schema: false,
     })
 }
 

@@ -8,6 +8,7 @@ pub struct AppConfig {
     pub timeout_seconds: u64,
     pub port: u16,
     pub static_root: PathBuf,
+    pub strict_json_schema: bool,
 }
 
 impl AppConfig {
@@ -32,6 +33,14 @@ impl AppConfig {
             static_root: std::env::var_os("STATIC_ROOT")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("web/dist")),
+            strict_json_schema: std::env::var("AI_STRICT_JSON_SCHEMA")
+                .ok()
+                .is_some_and(|value| {
+                    matches!(
+                        value.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "yes" | "on"
+                    )
+                }),
         }
     }
 }
