@@ -1,5 +1,6 @@
 import './style.css';
-import { RequestGate } from './app-state';
+import { RequestGate, ownedRequest, type RequestToken } from './app-state';
+import { startRecording, type RecorderLike } from './recording';
 import { PhysicsRenderer } from './renderer';
 import type { PhysicsResponse } from './types';
 
@@ -17,7 +18,7 @@ let playing = false;
 let time = 0;
 let previous = 0;
 let toastTimer = 0;
-let recording: { recorder: MediaRecorder; start: number; duration: number; oldTime: number; wasPlaying: boolean; chunks: Blob[]; stream: MediaStream } | null = null;
+let recording: { recorder: RecorderLike; start: number; duration: number } | null = null;
 
 const emptyResponse = (): PhysicsResponse => ({ title: '', summary: '', analysis: { givens: [], questions: [], principles: [], calculations: [], answers: [], visualPlan: [] }, assumptions: [], warnings: [], prompt: '', scene: null, source: 'demo' });
 
@@ -93,22 +94,24 @@ function showResult(response: PhysicsResponse): void {
   updateControls();
 }
 
-async function fetchScene(url: string, options?: RequestInit): Promise<void> {
+async function fetchScene(url: string, token: RequestToken, options?: RequestInit): Promise<void> {
   request?.abort();
   const controller = new AbortController();
   request = controller;
   updateControls();
   element('run-status').textContent = 'Đang dựng đặc tả cảnh…';
   try {
-    const response = await fetch(url, { ...options, signal: controller.signal });
-    const data = await response.json() as PhysicsResponse & { error?: string };
+    const owned = await ownedRequest(gate, token, async () => {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      const data = await response.json() as PhysicsResponse & { error?: string };
+      return { response, data };
+    });
+    if (!owned) return;
+    const { response, data } = owned;
     if (!response.ok) throw new Error(data.error || 'Máy chủ không trả cảnh hợp lệ.');
-    if (url === '/api/demo') showResult(data);
-    else {
-      const token = gate.begin();
-      if (token && gate.commit(token, data)) showResult(data);
-    }
+    if (gate.commit(token, data)) showResult(data);
   } catch (error) {
+    if (!gate.owns(token)) return;
     if ((error as Error).name !== 'AbortError') {
       const message = (error as Error).message;
       clearScene(message);
@@ -134,10 +137,10 @@ form.addEventListener('submit', (event) => {
   gate.edit(problem.value);
   const token = gate.begin();
   if (!token) { toast('Hãy nhập đề bài từ 15 đến 6.000 ký tự.'); problem.focus(); return; }
-  void fetchScene('/api/analyze', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ problem: token.problem }) });
+  void fetchScene('/api/analyze', token, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ problem: token.problem }) });
 });
 
-element('demo').addEventListener('click', () => { void fetchScene('/api/demo'); });
+element('demo').addEventListener('click', () => { void fetchScene('/api/demo', gate.snapshot()); });
 element('play').addEventListener('click', () => setPlaying(!playing));
 element('reset').addEventListener('click', () => { time = 0; });
 timeline.addEventListener('input', () => { if (current?.scene) time = Number(timeline.value) / 1000 * current.scene.duration; });
@@ -161,30 +164,18 @@ element('record-video').addEventListener('click', () => {
   if (!current?.scene || !canvas.captureStream || !window.MediaRecorder) { toast('Trình duyệt này chưa hỗ trợ ghi WebM.'); return; }
   const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((type) => MediaRecorder.isTypeSupported(type));
   if (!mime) { toast('Không tìm thấy bộ mã hóa WebM phù hợp.'); return; }
-  const stream = canvas.captureStream(60);
-  const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6_000_000 });
-  const state = { recorder, start: performance.now(), duration: current.scene.duration, oldTime: time, wasPlaying: playing, chunks: [] as Blob[], stream };
-  recording = state;
+  const oldTime = time, wasPlaying = playing, duration = current.scene.duration;
   time = 0; setPlaying(false); updateControls();
-  recorder.ondataavailable = (event) => { if (event.data.size) state.chunks.push(event.data); };
-  recorder.onerror = () => { restoreRecording(state); toast('Ghi video thất bại.'); };
-  recorder.onstop = () => {
-    const blob = state.chunks.length ? new Blob(state.chunks, { type: mime }) : null;
-    restoreRecording(state);
-    if (blob) { download(blob, 'physics-studio.webm'); toast('Đã xuất video WebM.'); }
-  };
-  recorder.start();
-  toast('Đang ghi toàn bộ chuyển động từ đầu.');
+  const session = startRecording({
+    createStream: () => canvas.captureStream(60),
+    createRecorder: (stream) => new MediaRecorder(stream as MediaStream, { mimeType: mime, videoBitsPerSecond: 6_000_000 }) as unknown as RecorderLike,
+    mimeType: mime,
+    onRestore: () => { recording = null; time = oldTime; setPlaying(wasPlaying); updateControls(); },
+    onSuccess: (blob) => { download(blob, 'physics-studio.webm'); toast('Đã xuất video WebM.'); },
+    onFailure: () => toast('Ghi video thất bại.'),
+  });
+  if (session) { recording = { recorder: session.recorder, start: performance.now(), duration }; updateControls(); toast('Đang ghi toàn bộ chuyển động từ đầu.'); }
 });
-
-function restoreRecording(state: NonNullable<typeof recording>): void {
-  if (recording !== state) return;
-  recording = null;
-  state.stream.getTracks().forEach((track) => track.stop());
-  time = state.oldTime;
-  setPlaying(state.wasPlaying);
-  updateControls();
-}
 
 function download(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -213,5 +204,5 @@ fetch('/api/status').then((response) => response.json()).then((status: { ai: boo
   element('connection-dot').classList.toggle('online', status.ai);
   element('connection-label').textContent = status.ai ? `AI sẵn sàng · ${status.model}` : 'Chế độ mẫu · chưa cấu hình AI';
 }).catch(() => { element('connection-label').textContent = 'Không kết nối được Rust server'; });
-void fetchScene('/api/demo');
+void fetchScene('/api/demo', gate.snapshot());
 

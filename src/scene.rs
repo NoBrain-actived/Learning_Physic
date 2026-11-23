@@ -173,6 +173,20 @@ pub fn validate_response(value: Value) -> Result<ValidatedResponse, String> {
         if !valid_color(&entity.color) {
             return Err(format!("Màu của '{}' phải có dạng #RRGGBB.", entity.id));
         }
+        if ["box", "cylinder"].contains(&entity.shape.as_str())
+            && (!entity.height.is_finite() || entity.height <= 0.0)
+        {
+            return Err(format!("Vật '{}' phải có chiều cao dương.", entity.id));
+        }
+        if ["line", "polyline"].contains(&entity.shape.as_str())
+            && (!(2..=300).contains(&entity.points.len())
+                || !entity.points.iter().copied().all(valid_vector))
+        {
+            return Err(format!(
+                "Đường '{}' phải có từ 2 đến 300 điểm hợp lệ.",
+                entity.id
+            ));
+        }
         validate_motion(entity, scene)?;
     }
     Ok(response)

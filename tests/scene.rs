@@ -95,3 +95,24 @@ fn harmonic_and_keyframe_motion_are_evaluated() {
     assert_abs_diff_eq!(p.y, 3.0, epsilon = 1e-9);
     assert_abs_diff_eq!(p.z, 1.0, epsilon = 1e-9);
 }
+
+#[test]
+fn degenerate_geometry_is_rejected() {
+    let mut box_scene = response();
+    box_scene["scene"]["entities"][0]["shape"] = json!("box");
+    box_scene["scene"]["entities"][0]["height"] = json!(0.0);
+    assert!(
+        validate_response(box_scene)
+            .unwrap_err()
+            .contains("chiều cao")
+    );
+
+    let mut line_scene = response();
+    line_scene["scene"]["entities"][0]["shape"] = json!("line");
+    line_scene["scene"]["entities"][0]["points"] = json!([{"x": 0.0, "y": 0.0, "z": 0.0}]);
+    assert!(
+        validate_response(line_scene)
+            .unwrap_err()
+            .contains("2 đến 300")
+    );
+}

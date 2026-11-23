@@ -8,6 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use futures_util::StreamExt;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -18,7 +19,10 @@ use crate::{
     scene::{ValidatedResponse, validate_response},
 };
 
-const SCENE_INSTRUCTIONS: &str = r#"Turn the Vietnamese physics problem into a concise analysis and a deterministic 3D scene. Return only JSON. Never invent missing physical quantities. Use SI units, y up, and shapes sphere, box, cylinder, line, polyline, or text. Motions are static, ballistic, harmonic, or keyframes. If the problem is insufficient, provide a static labelled diagram; if it is not physics, set scene to null."#;
+const MAX_PROVIDER_BYTES: usize = 200_000;
+const SCENE_INSTRUCTIONS: &str = r#"Phân tích đề vật lí và trả về duy nhất một JSON object. Mọi nội dung dành cho người học phải viết bằng Tiếng Việt. Không bịa dữ kiện; dùng SI và trục y hướng lên.
+Schema bắt buộc: {"title":string,"summary":string,"analysis":{"givens":string[],"questions":string[],"principles":string[],"calculations":string[],"answers":string[],"visualPlan":string[]},"assumptions":string[],"warnings":string[],"prompt":string,"scene":null|{"duration":number,"bounds":{"xMin":number,"xMax":number,"yMin":number,"yMax":number,"zMin":number,"zMax":number},"groundY":number|null,"caption":string,"entities":Entity[]}}.
+Mỗi Entity cần id duy nhất, label, shape (sphere|box|cylinder|line|polyline|text), color #RRGGBB, size dương, height dương cho box/cylinder, position {x,y,z}, trail boolean, points gồm 2-300 điểm cho line/polyline, và motion. Motion là {"kind":"static"}, {"kind":"ballistic","velocity":{x,y,z},"acceleration":{x,y,z},"stopAtGround":boolean}, {"kind":"harmonic","amplitude":{x,y,z},"omega":number,"phase":number}, hoặc {"kind":"keyframes","frames":[{"t":number,"x":number,"y":number,"z":number},...]}. duration 0.5-30, tối đa 50 entities, bounds hữu hạn. Nếu không phải vật lí, đặt scene=null."#;
 
 #[derive(Debug, Clone)]
 pub struct ProviderResponse {
@@ -30,6 +34,7 @@ pub struct ProviderResponse {
 pub enum ProviderError {
     Timeout,
     Request(String),
+    ResponseTooLarge,
 }
 
 #[async_trait]
@@ -42,8 +47,22 @@ pub trait AiProvider: Send + Sync {
 }
 
 #[derive(Clone)]
-struct HttpAiProvider {
+pub struct HttpAiProvider {
     client: Client,
+}
+
+impl HttpAiProvider {
+    pub fn new() -> Self {
+        Self {
+            client: Client::new(),
+        }
+    }
+}
+
+impl Default for HttpAiProvider {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[async_trait]
@@ -87,9 +106,23 @@ impl AiProvider for HttpAiProvider {
                 response.status().as_u16()
             )));
         }
-        let payload: Value = response
-            .json()
-            .await
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_PROVIDER_BYTES as u64)
+        {
+            return Err(ProviderError::ResponseTooLarge);
+        }
+        let mut bytes = Vec::new();
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk =
+                chunk.map_err(|_| ProviderError::Request("connection failure".to_owned()))?;
+            if bytes.len() + chunk.len() > MAX_PROVIDER_BYTES {
+                return Err(ProviderError::ResponseTooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let payload: Value = serde_json::from_slice(&bytes)
             .map_err(|_| ProviderError::Request("invalid provider JSON".to_owned()))?;
         let content = payload
             .pointer("/choices/0/message/content")
@@ -116,9 +149,7 @@ impl AppState {
     pub fn new(config: AppConfig) -> Self {
         Self {
             config,
-            provider: Arc::new(HttpAiProvider {
-                client: Client::new(),
-            }),
+            provider: Arc::new(HttpAiProvider::new()),
         }
     }
 
@@ -129,13 +160,15 @@ impl AppState {
 }
 
 pub fn app_router(state: AppState) -> Router {
+    let index = state.config.static_root.join("index.html");
+    let assets = state.config.static_root.join("assets");
     Router::new()
         .route("/api/status", get(status))
         .route("/api/demo", get(demo))
         .route("/api/analyze", post(analyze))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
-        .route_service("/", ServeFile::new("web/dist/index.html"))
-        .nest_service("/assets", ServeDir::new("web/dist/assets"))
+        .route_service("/", ServeFile::new(index))
+        .nest_service("/assets", ServeDir::new(assets))
         .with_state(state)
 }
 
@@ -183,13 +216,25 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
                 "API AI chưa phản hồi trong thời gian cho phép.",
             );
         }
-        Err(ProviderError::Request(_)) => {
+        Err(ProviderError::Request(_)) | Err(ProviderError::ResponseTooLarge) => {
             return error(
                 StatusCode::BAD_GATEWAY,
                 "Không thể nhận cảnh hợp lệ từ nhà cung cấp AI.",
             );
         }
     };
+    if provider_response.content.len() > MAX_PROVIDER_BYTES
+        || state.config.api_key.as_deref().is_some_and(|key| {
+            !key.is_empty()
+                && (provider_response.content.contains(key)
+                    || provider_response.model.contains(key))
+        })
+    {
+        return error(
+            StatusCode::BAD_GATEWAY,
+            "Không thể nhận cảnh hợp lệ từ nhà cung cấp AI.",
+        );
+    }
     let cleaned = provider_response
         .content
         .trim()

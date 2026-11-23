@@ -18,10 +18,23 @@ export class RequestGate {
     return problem.length >= 15 && problem.length <= 6000 ? { revision: this.revision, problem } : null;
   }
 
+  snapshot(): RequestToken {
+    return { revision: this.revision, problem: this.problem.trim() };
+  }
+
+  owns(token: RequestToken): boolean {
+    return token.revision === this.revision && token.problem === this.problem.trim();
+  }
+
   commit(token: RequestToken, response: PhysicsResponse): boolean {
-    if (token.revision !== this.revision || token.problem !== this.problem.trim()) return false;
+    if (!this.owns(token)) return false;
     this.result = response;
     return true;
   }
+}
+
+export async function ownedRequest<T>(gate: RequestGate, token: RequestToken, operation: () => Promise<T>): Promise<T | null> {
+  const value = await operation();
+  return gate.owns(token) ? value : null;
 }
 

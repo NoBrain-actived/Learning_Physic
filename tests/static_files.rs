@@ -6,21 +6,31 @@ use physics_studio_rust::{
     api::{AppState, app_router},
     config::AppConfig,
 };
+use std::{fs, path::Path};
 use tower::ServiceExt;
 
-fn state() -> AppState {
+fn state(root: &Path) -> AppState {
     AppState::new(AppConfig {
         api_key: None,
         base_url: "https://example.invalid/v1".to_owned(),
         model: "test-model".to_owned(),
         timeout_seconds: 30,
         port: 3000,
+        static_root: root.to_path_buf(),
     })
 }
 
 #[tokio::test]
 async fn production_bundle_is_served_but_environment_files_are_not() {
-    let app = app_router(state());
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("assets")).unwrap();
+    fs::write(
+        temp.path().join("index.html"),
+        r#"<title>Physics Studio Rust</title><script src="/assets/app.js"></script>"#,
+    )
+    .unwrap();
+    fs::write(temp.path().join("assets/app.js"), "console.log('ok')").unwrap();
+    let app = app_router(state(temp.path()));
     let response = app
         .clone()
         .oneshot(Request::get("/").body(Body::empty()).unwrap())

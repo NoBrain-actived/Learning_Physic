@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub api_key: Option<String>,
@@ -5,6 +7,7 @@ pub struct AppConfig {
     pub model: String,
     pub timeout_seconds: u64,
     pub port: u16,
+    pub static_root: PathBuf,
 }
 
 impl AppConfig {
@@ -26,6 +29,9 @@ impl AppConfig {
                 .ok()
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(3000),
+            static_root: std::env::var_os("STATIC_ROOT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("web/dist")),
         }
     }
 }

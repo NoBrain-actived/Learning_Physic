@@ -2,14 +2,17 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::{
+    Json,
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
 use physics_studio_rust::{
-    api::{AiProvider, AppState, ProviderError, ProviderResponse, app_router},
+    api::{AiProvider, AppState, HttpAiProvider, ProviderError, ProviderResponse, app_router},
     config::AppConfig,
 };
 use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Mutex;
 use tower::ServiceExt;
 
 #[derive(Clone)]
@@ -35,7 +38,24 @@ fn config(key: Option<&str>) -> AppConfig {
         model: "test-model".to_owned(),
         timeout_seconds: 30,
         port: 3000,
+        static_root: PathBuf::from("web/dist"),
     }
+}
+
+async fn send_with_provider(provider: Arc<dyn AiProvider>, key: &str) -> (StatusCode, String) {
+    let app = app_router(AppState::new(config(Some(key))).with_provider(provider));
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/analyze")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"problem": "Mô phỏng chuyển động của một vật trong không gian."}).to_string(),
+        ))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1_000_000).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
 }
 
 fn provider_content() -> String {
@@ -182,4 +202,103 @@ async fn provider_errors_never_expose_api_key() {
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
     let bytes = to_bytes(response.into_body(), 1_000_000).await.unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("secret-key"));
+}
+
+#[tokio::test]
+async fn successful_provider_content_and_model_cannot_reflect_api_key() {
+    for response in [
+        ProviderResponse {
+            model: "safe-model".to_owned(),
+            content: provider_content().replace("Con lắc đơn", "secret-key"),
+        },
+        ProviderResponse {
+            model: "secret-key".to_owned(),
+            content: provider_content(),
+        },
+    ] {
+        let (status, body) = send_with_provider(
+            Arc::new(StubProvider {
+                result: Ok(response),
+            }),
+            "secret-key",
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(!body.contains("secret-key"));
+    }
+}
+
+#[tokio::test]
+async fn oversized_injected_provider_content_is_rejected() {
+    let response = ProviderResponse {
+        model: "safe".to_owned(),
+        content: "x".repeat(200_001),
+    };
+    let (status, _) = send_with_provider(
+        Arc::new(StubProvider {
+            result: Ok(response),
+        }),
+        "secret",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn http_provider_sends_the_complete_scene_contract() {
+    let captured = Arc::new(Mutex::new(Value::Null));
+    let seen = captured.clone();
+    let upstream = axum::Router::new().route("/chat/completions", axum::routing::post(move |Json(body): Json<Value>| {
+        let seen = seen.clone();
+        async move {
+            *seen.lock().unwrap() = body;
+            Json(json!({"model":"upstream", "choices":[{"message":{"content": provider_content()}}]}))
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let mut cfg = config(Some("secret"));
+    cfg.base_url = format!("http://{address}");
+    HttpAiProvider::new()
+        .analyze(&cfg, "Một vật rơi tự do từ độ cao hai mươi mét.")
+        .await
+        .unwrap();
+    let body = captured.lock().unwrap();
+    let prompt = body["messages"][0]["content"].as_str().unwrap();
+    for required in [
+        "visualPlan",
+        "bounds",
+        "entities",
+        "ballistic",
+        "Tiếng Việt",
+    ] {
+        assert!(
+            prompt.contains(required),
+            "missing {required} in system prompt"
+        );
+    }
+}
+
+#[tokio::test]
+async fn http_provider_rejects_chunked_oversized_bodies() {
+    let upstream = axum::Router::new().route(
+        "/chat/completions",
+        axum::routing::post(|| async {
+            let chunks = futures_util::stream::iter((0..5).map(|_| {
+                Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(vec![b'x'; 50_000]))
+            }));
+            axum::response::Response::new(Body::from_stream(chunks))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let mut cfg = config(Some("secret"));
+    cfg.base_url = format!("http://{address}");
+    let error = HttpAiProvider::new()
+        .analyze(&cfg, "Một vật rơi tự do từ độ cao hai mươi mét.")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ProviderError::ResponseTooLarge));
 }
