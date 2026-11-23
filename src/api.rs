@@ -138,10 +138,14 @@ impl AiProvider for HttpAiProvider {
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
             .ok_or_else(|| ProviderError::Request("missing provider content".to_owned()))?;
-        let model = payload
-            .get("model")
-            .and_then(Value::as_str)
-            .unwrap_or(&config.model);
+        let model = if config.strict_json_schema {
+            config.model.as_str()
+        } else {
+            payload
+                .get("model")
+                .and_then(Value::as_str)
+                .unwrap_or(&config.model)
+        };
         Ok(ProviderResponse {
             model: model.to_owned(),
             content: content.to_owned(),
@@ -186,6 +190,10 @@ fn scene_response_schema() -> Value {
             "points": {"type": "array", "minItems": 2, "maxItems": 300, "items": vector()}
         },
         "required": ["id", "label", "shape", "color", "size", "position", "motion", "trail"],
+        "allOf": [
+            {"if": {"properties": {"shape": {"enum": ["line", "polyline"]}}}, "then": {"required": ["points"]}},
+            {"if": {"properties": {"shape": {"enum": ["box", "cylinder"]}}}, "then": {"required": ["height"]}}
+        ],
         "additionalProperties": false
     });
     let bounds = json!({
@@ -328,7 +336,8 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
     };
     let validated = match validate_response(raw) {
         Ok(value) => value,
-        Err(_) => {
+        Err(reason) => {
+            eprintln!("AI scene validation failed: {reason}");
             return error(
                 StatusCode::BAD_GATEWAY,
                 "AI trả cảnh không hợp lệ; không có cảnh thay thế.",

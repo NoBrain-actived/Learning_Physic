@@ -19,9 +19,18 @@ cd D:\physics-studio-rust
 .\scripts\start.ps1
 ```
 
-Mở <http://127.0.0.1:3000>. Script cài dependency frontend, build Vite rồi chạy Rust ở chế độ release.
+Mở <http://127.0.0.1:3000>. Script dùng trực tiếp Qwen3 4B và llama.cpp đã có trong iContent, sau đó build và chạy Physics Studio. Không sao chép model và không cần API key.
 
-## Cấu hình AI
+Mặc định iContent được tìm tại `D:\Youtube\Tools\iContent-0.6.1\iContent`. Nếu bạn chuyển thư mục, đặt biến môi trường trước khi chạy:
+
+```powershell
+$env:ICONTENT_ROOT = 'D:\duong-dan-moi\iContent'
+.\scripts\start.ps1
+```
+
+Qwen dùng cổng `11435`, context 8192 và có thể mất 20–40 giây để nạp lần đầu. Model chiếm phần lớn VRAM 4 GB khi Physics Studio đang chạy; đóng cửa sổ hoặc nhấn `Ctrl+C` để script trả tài nguyên. Có thể đổi cổng bằng `-AiPort 11436`.
+
+## Dùng AI cloud thay cho local
 
 Sao chép `.env.example` thành `.env` và điền:
 
@@ -30,10 +39,11 @@ AI_API_KEY=...
 AI_BASE_URL=https://api.openai.com/v1
 AI_MODEL=gpt-4o-mini
 AI_TIMEOUT_SECONDS=180
+AI_STRICT_JSON_SCHEMA=false
 PORT=3000
 ```
 
-Endpoint phải hỗ trợ `POST /chat/completions` và `response_format: {"type":"json_object"}`. Không có khóa, giao diện vẫn tải cảnh mẫu tại `/api/demo`. Nếu provider lỗi hoặc JSON không hợp lệ, server trả lỗi thật và không thay thế bằng cảnh mẫu.
+Chạy `cargo run --release` thay vì `scripts/start.ps1` để dùng cấu hình cloud trong `.env`. Endpoint phải hỗ trợ `POST /chat/completions` và `response_format: {"type":"json_object"}`. `AI_STRICT_JSON_SCHEMA=true` chỉ nên bật cho provider hỗ trợ JSON Schema như llama.cpp. Không có khóa, giao diện vẫn tải cảnh mẫu tại `/api/demo`. Nếu provider lỗi hoặc JSON không hợp lệ, server trả lỗi thật và không thay thế bằng cảnh mẫu.
 
 ## Phát triển
 

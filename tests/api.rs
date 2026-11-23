@@ -262,10 +262,11 @@ async fn http_provider_sends_the_complete_scene_contract() {
     let mut cfg = config(Some("secret"));
     cfg.base_url = format!("http://{address}");
     cfg.strict_json_schema = true;
-    HttpAiProvider::new()
+    let result = HttpAiProvider::new()
         .analyze(&cfg, "Một vật rơi tự do từ độ cao hai mươi mét.")
         .await
         .unwrap();
+    assert_eq!(result.model, "test-model");
     let body = captured.lock().unwrap();
     assert_eq!(body["response_format"]["type"], "json_schema");
     assert_eq!(
@@ -290,6 +291,19 @@ async fn http_provider_sends_the_complete_scene_contract() {
         schema["properties"]["scene"]["anyOf"][1]["properties"]["entities"]["type"],
         "array"
     );
+    let entity_schema =
+        &schema["properties"]["scene"]["anyOf"][1]["properties"]["entities"]["items"];
+    let conditional_rules = entity_schema["allOf"]
+        .as_array()
+        .expect("entity shape rules");
+    assert!(conditional_rules.iter().any(|rule| {
+        rule["if"]["properties"]["shape"]["enum"] == json!(["line", "polyline"])
+            && rule["then"]["required"] == json!(["points"])
+    }));
+    assert!(conditional_rules.iter().any(|rule| {
+        rule["if"]["properties"]["shape"]["enum"] == json!(["box", "cylinder"])
+            && rule["then"]["required"] == json!(["height"])
+    }));
     let prompt = body["messages"][0]["content"].as_str().unwrap();
     for required in [
         "visualPlan",
