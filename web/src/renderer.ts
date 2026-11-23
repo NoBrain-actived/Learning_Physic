@@ -19,7 +19,7 @@ export class PhysicsRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.world.background = new THREE.Color('#07131F');
     this.world.fog = new THREE.FogExp2('#07131F', 0.008);
     this.world.add(new THREE.HemisphereLight('#DDF7FF', '#07131F', 2.2));

@@ -48,10 +48,18 @@ function updateControls(): void {
 function clearScene(message: string): void {
   current = null;
   time = 0;
+  timeline.value = '0';
   setPlaying(false);
   renderer.load(emptyResponse());
+  element('scene-source').textContent = 'CHƯA CÓ CẢNH HỢP LỆ';
   element('scene-title').textContent = 'Chưa có cảnh cho đề hiện tại';
   element('scene-caption').textContent = message;
+  element('analysis-title').textContent = 'Chưa có phân tích';
+  element('analysis-summary').textContent = message;
+  list('givens', []);
+  list('calculations', []);
+  list('answers', []);
+  element('notes').replaceChildren();
   updateControls();
 }
 

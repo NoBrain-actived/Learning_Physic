@@ -44,7 +44,10 @@ fn valid_response_preserves_scene_contract() {
 fn duplicate_entity_ids_are_rejected() {
     let mut value = response();
     let entity = value["scene"]["entities"][0].clone();
-    value["scene"]["entities"].as_array_mut().unwrap().push(entity);
+    value["scene"]["entities"]
+        .as_array_mut()
+        .unwrap()
+        .push(entity);
     assert!(validate_response(value).unwrap_err().contains("trùng"));
 }
 
@@ -92,4 +95,3 @@ fn harmonic_and_keyframe_motion_are_evaluated() {
     assert_abs_diff_eq!(p.y, 3.0, epsilon = 1e-9);
     assert_abs_diff_eq!(p.z, 1.0, epsilon = 1e-9);
 }
-

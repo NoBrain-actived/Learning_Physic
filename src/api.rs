@@ -11,8 +11,12 @@ use axum::{
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tower_http::services::{ServeDir, ServeFile};
 
-use crate::{config::AppConfig, scene::{ValidatedResponse, validate_response}};
+use crate::{
+    config::AppConfig,
+    scene::{ValidatedResponse, validate_response},
+};
 
 const SCENE_INSTRUCTIONS: &str = r#"Turn the Vietnamese physics problem into a concise analysis and a deterministic 3D scene. Return only JSON. Never invent missing physical quantities. Use SI units, y up, and shapes sphere, box, cylinder, line, polyline, or text. Motions are static, ballistic, harmonic, or keyframes. If the problem is insufficient, provide a static labelled diagram; if it is not physics, set scene to null."#;
 
@@ -30,7 +34,11 @@ pub enum ProviderError {
 
 #[async_trait]
 pub trait AiProvider: Send + Sync {
-    async fn analyze(&self, config: &AppConfig, problem: &str) -> Result<ProviderResponse, ProviderError>;
+    async fn analyze(
+        &self,
+        config: &AppConfig,
+        problem: &str,
+    ) -> Result<ProviderResponse, ProviderError>;
 }
 
 #[derive(Clone)]
@@ -40,10 +48,19 @@ struct HttpAiProvider {
 
 #[async_trait]
 impl AiProvider for HttpAiProvider {
-    async fn analyze(&self, config: &AppConfig, problem: &str) -> Result<ProviderResponse, ProviderError> {
-        let key = config.api_key.as_deref().ok_or_else(|| ProviderError::Request("missing API key".to_owned()))?;
+    async fn analyze(
+        &self,
+        config: &AppConfig,
+        problem: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        let key = config
+            .api_key
+            .as_deref()
+            .ok_or_else(|| ProviderError::Request("missing API key".to_owned()))?;
         let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
-        let response = self.client.post(url)
+        let response = self
+            .client
+            .post(url)
             .bearer_auth(key)
             .timeout(Duration::from_secs(config.timeout_seconds))
             .json(&json!({
@@ -55,15 +72,37 @@ impl AiProvider for HttpAiProvider {
                     {"role": "user", "content": problem}
                 ]
             }))
-            .send().await.map_err(|error| if error.is_timeout() { ProviderError::Timeout } else { ProviderError::Request("connection failure".to_owned()) })?;
+            .send()
+            .await
+            .map_err(|error| {
+                if error.is_timeout() {
+                    ProviderError::Timeout
+                } else {
+                    ProviderError::Request("connection failure".to_owned())
+                }
+            })?;
         if !response.status().is_success() {
-            return Err(ProviderError::Request(format!("provider HTTP {}", response.status().as_u16())));
+            return Err(ProviderError::Request(format!(
+                "provider HTTP {}",
+                response.status().as_u16()
+            )));
         }
-        let payload: Value = response.json().await.map_err(|_| ProviderError::Request("invalid provider JSON".to_owned()))?;
-        let content = payload.pointer("/choices/0/message/content").and_then(Value::as_str)
+        let payload: Value = response
+            .json()
+            .await
+            .map_err(|_| ProviderError::Request("invalid provider JSON".to_owned()))?;
+        let content = payload
+            .pointer("/choices/0/message/content")
+            .and_then(Value::as_str)
             .ok_or_else(|| ProviderError::Request("missing provider content".to_owned()))?;
-        let model = payload.get("model").and_then(Value::as_str).unwrap_or(&config.model);
-        Ok(ProviderResponse { model: model.to_owned(), content: content.to_owned() })
+        let model = payload
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or(&config.model);
+        Ok(ProviderResponse {
+            model: model.to_owned(),
+            content: content.to_owned(),
+        })
     }
 }
 
@@ -75,7 +114,12 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: AppConfig) -> Self {
-        Self { config, provider: Arc::new(HttpAiProvider { client: Client::new() }) }
+        Self {
+            config,
+            provider: Arc::new(HttpAiProvider {
+                client: Client::new(),
+            }),
+        }
     }
 
     pub fn with_provider(mut self, provider: Arc<dyn AiProvider>) -> Self {
@@ -89,6 +133,9 @@ pub fn app_router(state: AppState) -> Router {
         .route("/api/status", get(status))
         .route("/api/demo", get(demo))
         .route("/api/analyze", post(analyze))
+        .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
+        .route_service("/", ServeFile::new("web/dist/index.html"))
+        .nest_service("/assets", ServeDir::new("web/dist/assets"))
         .with_state(state)
 }
 
@@ -102,7 +149,10 @@ async fn status(State(state): State<AppState>) -> Json<Value> {
 
 async fn demo() -> Response {
     let mut value = serde_json::to_value(demo_response()).expect("demo response serializes");
-    value.as_object_mut().unwrap().insert("source".to_owned(), json!("demo"));
+    value
+        .as_object_mut()
+        .unwrap()
+        .insert("source".to_owned(), json!("demo"));
     Json(value).into_response()
 }
 
@@ -114,24 +164,56 @@ struct AnalyzeRequest {
 async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeRequest>) -> Response {
     let problem = request.problem.trim();
     if !(15..=6000).contains(&problem.chars().count()) {
-        return error(StatusCode::BAD_REQUEST, "Đề bài phải có từ 15 đến 6.000 ký tự.");
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Đề bài phải có từ 15 đến 6.000 ký tự.",
+        );
     }
     if state.config.api_key.is_none() {
-        return error(StatusCode::SERVICE_UNAVAILABLE, "Chưa cấu hình API AI. Bạn vẫn có thể mở cảnh mẫu.");
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Chưa cấu hình API AI. Bạn vẫn có thể mở cảnh mẫu.",
+        );
     }
     let provider_response = match state.provider.analyze(&state.config, problem).await {
         Ok(response) => response,
-        Err(ProviderError::Timeout) => return error(StatusCode::GATEWAY_TIMEOUT, "API AI chưa phản hồi trong thời gian cho phép."),
-        Err(ProviderError::Request(_)) => return error(StatusCode::BAD_GATEWAY, "Không thể nhận cảnh hợp lệ từ nhà cung cấp AI."),
+        Err(ProviderError::Timeout) => {
+            return error(
+                StatusCode::GATEWAY_TIMEOUT,
+                "API AI chưa phản hồi trong thời gian cho phép.",
+            );
+        }
+        Err(ProviderError::Request(_)) => {
+            return error(
+                StatusCode::BAD_GATEWAY,
+                "Không thể nhận cảnh hợp lệ từ nhà cung cấp AI.",
+            );
+        }
     };
-    let cleaned = provider_response.content.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+    let cleaned = provider_response
+        .content
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
     let raw: Value = match serde_json::from_str(cleaned) {
         Ok(value) => value,
-        Err(_) => return error(StatusCode::BAD_GATEWAY, "AI trả JSON sai định dạng; không có cảnh thay thế."),
+        Err(_) => {
+            return error(
+                StatusCode::BAD_GATEWAY,
+                "AI trả JSON sai định dạng; không có cảnh thay thế.",
+            );
+        }
     };
     let validated = match validate_response(raw) {
         Ok(value) => value,
-        Err(_) => return error(StatusCode::BAD_GATEWAY, "AI trả cảnh không hợp lệ; không có cảnh thay thế."),
+        Err(_) => {
+            return error(
+                StatusCode::BAD_GATEWAY,
+                "AI trả cảnh không hợp lệ; không có cảnh thay thế.",
+            );
+        }
     };
     let mut value = serde_json::to_value(validated).expect("validated response serializes");
     let object = value.as_object_mut().unwrap();
@@ -172,4 +254,3 @@ fn demo_response() -> ValidatedResponse {
         }
     })).expect("built-in demo is valid")
 }
-
