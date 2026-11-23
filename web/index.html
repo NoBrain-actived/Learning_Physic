@@ -1,5 +1,61 @@
 <!doctype html>
 <html lang="vi">
-  <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Physics Studio Rust</title></head>
-  <body><div id="app"></div></body>
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#07131F">
+    <meta name="description" content="Biến đề vật lí thành cảnh 3D có thể kiểm chứng.">
+    <title>Physics Studio Rust</title>
+  </head>
+  <body>
+    <header class="lab-bar">
+      <a class="brand" href="/" aria-label="Physics Studio trang chủ"><span class="brand-mark">φ</span><span>Physics Studio</span><small>Rust / Three.js</small></a>
+      <div class="connection"><span id="connection-dot"></span><span id="connection-label">Đang kiểm tra máy chủ…</span></div>
+    </header>
+    <main class="workbench">
+      <section class="composer" aria-labelledby="composer-title">
+        <div class="section-heading"><span>Đề bài</span><strong id="char-count">0 / 6000</strong></div>
+        <h1 id="composer-title">Từ dữ kiện đến chuyển động.</h1>
+        <p>Nhập một bài vật lí. AI chỉ tạo đặc tả; Three.js mới là nơi dựng và chạy cảnh.</p>
+        <form id="problem-form">
+          <label for="problem">Nội dung cần minh họa</label>
+          <textarea id="problem" maxlength="6000" required placeholder="Ví dụ: Thả đồng thời hai quả cầu từ độ cao 20 m trong chân không, g = 10 m/s². So sánh thời gian rơi."></textarea>
+          <div class="composer-actions">
+            <button class="primary" id="generate" type="submit">Phân tích và dựng cảnh</button>
+            <button class="secondary" id="demo" type="button">Mở cảnh mẫu</button>
+          </div>
+        </form>
+        <div class="run-status" id="run-status" role="status">Cảnh mẫu sẵn sàng để khám phá.</div>
+        <dl class="cost-note"><div><dt>Render lại</dt><dd>≈ 0đ</dd></div><div><dt>Engine</dt><dd>Three.js</dd></div><div><dt>Backend</dt><dd>Rust</dd></div></dl>
+      </section>
+
+      <section class="viewport" aria-labelledby="scene-title">
+        <div class="viewport-top">
+          <div><span class="live-pip"></span><small id="scene-source">CẢNH 3D TRỰC TIẾP</small><h2 id="scene-title">Đang khởi động bàn thí nghiệm…</h2></div>
+          <div class="viewport-actions"><button id="save-image" type="button" disabled>Lưu PNG</button><button id="record-video" type="button" disabled>Ghi WebM</button></div>
+        </div>
+        <div class="canvas-wrap"><canvas id="simulation" aria-label="Cảnh minh họa vật lí ba chiều"></canvas><span id="scene-caption" class="scene-caption">Tọa độ SI · trục y hướng lên</span><span class="axis-mark">Y ↑<br> X →</span></div>
+        <div class="transport">
+          <button id="play" class="play" type="button" disabled aria-label="Phát mô phỏng">▶</button>
+          <button id="reset" type="button" disabled aria-label="Chạy lại">↺</button>
+          <output id="time">0.00 s</output>
+          <input id="timeline" type="range" min="0" max="1000" value="0" disabled aria-label="Thời gian mô phỏng">
+          <select id="speed" disabled aria-label="Tốc độ mô phỏng"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+        </div>
+      </section>
+
+      <section class="notebook" aria-labelledby="analysis-title">
+        <div class="notebook-head"><div><span>Kết quả kiểm chứng</span><h2 id="analysis-title">Chưa có phân tích</h2></div><button id="copy-prompt" type="button" disabled>Sao chép prompt</button></div>
+        <p id="analysis-summary">Mở cảnh mẫu hoặc gửi một đề bài để xem dữ kiện, phương trình và kết luận.</p>
+        <div class="analysis-grid">
+          <article><h3>Dữ kiện</h3><ul id="givens"></ul></article>
+          <article><h3>Nguyên lí & tính toán</h3><ul id="calculations"></ul></article>
+          <article><h3>Kết luận</h3><ul id="answers"></ul></article>
+        </div>
+        <div id="notes" class="notes"></div>
+      </section>
+    </main>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>
