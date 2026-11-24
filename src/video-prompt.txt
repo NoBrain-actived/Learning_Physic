@@ -25,8 +25,16 @@ THỜI GIAN VÀ ĐỘNG HỌC:
 
 TỔ CHỨC NHÓM SVG/GSAP:
 - Mỗi vật có một nhóm chuyển động bao ngoài; hình dạng xoay cố định nằm trong nhóm con. Các lực theo vật nằm trong nhóm chuyển động nhưng ngoài nhóm xoay hình dạng, để trọng lực vẫn thẳng đứng.
+- Với hình vẽ dùng tọa độ cục bộ quanh (0,0), bắt buộc đặt nhóm lên vị trí thế giới trước khung hình đầu, ví dụ tl.set('#carGroup',{x:200,y:490},0). Viết một comment 'xe đặt tại...' không tạo ra phép tịnh tiến. Kiểm tra cả bounding box của vật và tiếp xúc bánh xe/mặt đường ở đầu, giữa, cuối; không chỉ kiểm tra tâm.
 - Không đặt SVG transform cố định trên chính phần tử có x/y/rotation do GSAP điều khiển. Dùng nhóm con riêng cho phép xoay/tịnh tiến cố định.
 - Chỉ có một biến tl do host cấp. Tuyệt đối không khai báo lại const tl, let tl, var tl, không gọi gsap.timeline và không ghi đè window.__timelines. Animation không được tham chiếu biến không tồn tại.
+- Chỉ trả mã animation đã hoàn thiện. Không đưa quá trình cân nhắc, mã giả, 'giả sử đã thêm phần tử', hoặc nhiều phương án thử vào animation. Mọi #id trong tween phải có thật trong svg đã trả, không chỉ xuất hiện trong comment. Mỗi thuộc tính của một phần tử chỉ có một tween điều khiển tại cùng thời điểm.
+
+VÍ DỤ Ô TÔ TĂNG TỐC CÓ VẬN TỐC ĐẦU:
+36 km/h = 10 m/s; 72 km/h = 20 m/s; Δτ=10s; a=1m/s²; s(10)=150m; v(5)=15m/s; s(5)=62,5m. Không dùng riêng ease bậc hai vì v0 khác 0.
+Chọn K=5px/m, xe có hình dạng quanh gốc cục bộ, mép bánh dưới y=50. Mặt đường y=540 → vị trí nhóm xe y=490. Nhóm xe bắt đầu x=200, kết thúc x=950, chiều rộng xe khoảng 200px nên toàn bộ xe vẫn nằm trong khung.
+Trong video T=4–14s, τ=T−4. Chuẩn hóa p=(T−4)/10; quãng đường tương đối đúng là E(p)=(2*p+p*p)/3. GSAP cho phép hàm easing thuần: const motionEase=p=>(2*p+p*p)/3; tl.set('#carGroup',{x:200,y:490},0); tl.fromTo('#carGroup',{x:200,y:490},{x:950,y:490,duration:10,ease:motionEase},4). Hàm easing thuần được phép, khác với callback dùng đồng hồ/timers/onUpdate để tự điều khiển thời gian. Nó phải cho cùng giá trị ở mọi lần seek.
+Tại T=9s (τ=5s), nhóm xe phải ở x=512,5,y=490. Tại T=14s, x=950. Nhãn 0s,5s,10s phải được khai báo thật trong SVG, lần lượt chuyển tại T=4,9,14. Đoạn giữ cuối ghi rõ dừng hình, không cho xe giảm tốc/phanh. Dữ kiện v0 khác 0 nên không làm xe tăng tốc từ nghỉ.
 
 ĐẦU RA VÀ RUNTIME:
 - Video 1280×720, 10–20 giây (giới hạn 3–30). Một SVG đầy đủ, mọi hình vẽ nằm trong SVG; css dùng để định kiểu.
