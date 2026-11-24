@@ -562,7 +562,7 @@ async fn http_provider_sends_the_complete_scene_contract() {
         "Tiếng Việt",
         "CHỈ VẼ HÌNH 2D",
         "Mọi tọa độ z phải bằng 0",
-        "ưu tiên hình tĩnh",
+        "VIDEO MINH HỌA GIÁO DỤC 2D",
         "bài toán và bài vật lí",
     ] {
         assert!(
