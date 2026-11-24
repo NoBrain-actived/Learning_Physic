@@ -41,6 +41,8 @@ if ($ValidateOnly) {
 }
 
 if (-not $SkipBuild) {
+    npm --prefix render ci
+    if ($LASTEXITCODE -ne 0) { throw "Video renderer dependency install failed ($LASTEXITCODE)." }
     npm --prefix web install
     if ($LASTEXITCODE -ne 0) { throw "npm install thất bại ($LASTEXITCODE)." }
     npm --prefix web run build

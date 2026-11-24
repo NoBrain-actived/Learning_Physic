@@ -289,13 +289,19 @@ impl AppState {
 
 pub fn app_router(state: AppState) -> Router {
     let index = state.config.static_root.join("index.html");
+    let video = state.config.static_root.join("video.html");
     let assets = state.config.static_root.join("assets");
     Router::new()
+        .merge(crate::video::routes())
         .route("/api/status", get(status))
         .route("/api/demo", get(demo))
         .route("/api/analyze", post(analyze))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
-        .route_service("/", ServeFile::new(index))
+        .route_service(
+            "/",
+            ServeFile::new(if video.exists() { video } else { index.clone() }),
+        )
+        .route_service("/classic", ServeFile::new(index))
         .nest_service("/assets", ServeDir::new(assets))
         .with_state(state)
 }

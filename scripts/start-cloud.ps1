@@ -3,6 +3,9 @@
 $ErrorActionPreference = 'Stop'
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 
+npm --prefix render ci
+if ($LASTEXITCODE -ne 0) { throw "Video renderer dependency install failed ($LASTEXITCODE)." }
+
 npm --prefix web install
 if ($LASTEXITCODE -ne 0) { throw "npm install thất bại ($LASTEXITCODE)." }
 npm --prefix web run build

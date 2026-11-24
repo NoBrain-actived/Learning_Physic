@@ -1,5 +1,22 @@
 # Physics Studio Rust
 
+## Video HTML/SVG + GSAP (HyperFrames)
+
+Trang chính hiện dùng luồng video mới: nhập đề → AI trả storyboard + SVG/CSS + animation GSAP → xem trước → xuất MP4 bằng HyperFrames. Không cần Blender. Bản Three.js trước đó vẫn mở tại `/classic`.
+
+Yêu cầu thêm: Node.js 22+, Chrome và FFmpeg trong PATH. Launcher tự cài dependency tại `render/` (HyperFrames được ghim phiên bản). Chạy `scripts/start-cloud.ps1` để dùng API hoặc `scripts/start.ps1` để dùng đồng thời API/Local. Chỉ chạy một launcher mỗi lần.
+
+1. Mở `http://127.0.0.1:3000`.
+2. Chọn **Xem mẫu khối gỗ** để kiểm tra preview và render mà không gọi AI.
+3. Hoặc chọn nguồn AI, nhập đề rồi bấm **Tạo video bằng AI**.
+4. Phát/dừng/tua để kiểm tra hình và nội dung. Bấm **Xuất MP4**, chờ render, rồi **Tải MP4**.
+
+Video hiện là 1280×720, 30fps, không có âm thanh. Mỗi project lưu HTML, JSON và MP4 tại `video-jobs/<id>/`; lỗi render có `render.log` và `render-live.log`. Nút xuất lại tái sử dụng project, không gọi AI lại. Trạng thái tác vụ đang giữ trong RAM: khi server khởi động lại, tạo project mới; file cũ vẫn còn trên đĩa và cần dọn thủ công khi không dùng.
+
+Preview chạy trong iframe sandbox, các kết nối mạng của composition bị chặn bằng CSP; GSAP dùng bản cục bộ. Render được xếp hàng một tác vụ mỗi lần, giới hạn 10 phút. Đây là bản chạy local để kiểm chứng; trước khi public thành dịch vụ nhiều người cần bổ sung đăng nhập, quota, lưu job bền vững và worker/container cô lập. Chất lượng khoa học của output AI vẫn cần giáo viên xem lại. Vòng AI tự xem ảnh và sửa cảnh chưa được tự động hóa ở bản này.
+
+Prompt video ở `src/video-prompt.txt`. AI hiện trả JSON gồm `title`, `summary`, `duration`, `storyboard`, `warnings`, `svg`, `css`, `animation`. Host đăng ký timeline HyperFrames; model chỉ viết các tween vào `tl` và không cần sinh code quản lý render.
+
 Ứng dụng web tiếng Việt biến đề toán và vật lí thành phân tích có thể kiểm chứng và hình minh họa 2D chạy bằng Three.js. Rust/Axum giữ API key ở máy chủ, gọi endpoint tương thích OpenAI, kiểm tra JSON rồi mới chuyển cảnh tới trình duyệt.
 
 Blender và Spline không bắt buộc. Cảnh mẫu hoạt động ngay cả khi chưa có API key.
