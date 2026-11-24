@@ -19,7 +19,7 @@ cd D:\physics-studio-rust
 .\scripts\start.ps1
 ```
 
-Mở <http://127.0.0.1:3000>. Script dùng trực tiếp Qwen3 4B và llama.cpp đã có trong iContent, sau đó build và chạy Physics Studio. Không sao chép model và không cần API key.
+Mở <http://127.0.0.1:3000>. Script dùng trực tiếp Qwen3 4B và llama.cpp đã có trong iContent, sau đó build và chạy Physics Studio. Không sao chép model và không cần API key. Nếu `.env` đã có cấu hình cloud, giao diện sẽ hiện đồng thời hai lựa chọn **API · mạnh và nhanh** và **Local · miễn phí**; bạn đổi nguồn ngay trên màn hình mà không cần khởi động lại.
 
 Mặc định iContent được tìm tại `D:\Youtube\Tools\iContent-0.6.1\iContent`. Nếu bạn chuyển thư mục, đặt biến môi trường trước khi chạy:
 
@@ -30,7 +30,7 @@ $env:ICONTENT_ROOT = 'D:\duong-dan-moi\iContent'
 
 Qwen dùng cổng `11435`, context 8192 và có thể mất 20–40 giây để nạp lần đầu. Model chiếm phần lớn VRAM 4 GB khi Physics Studio đang chạy; đóng cửa sổ hoặc nhấn `Ctrl+C` để script trả tài nguyên. Có thể đổi cổng bằng `-AiPort 11436`.
 
-## Dùng AI cloud thay cho local
+## Bật thêm AI cloud
 
 Sao chép `.env.example` thành `.env` và điền:
 
@@ -43,13 +43,19 @@ AI_STRICT_JSON_SCHEMA=false
 PORT=3000
 ```
 
-Sau khi điền `.env`, chạy script cloud để cài dependency, tạo `web/dist`, build Rust và khởi động ứng dụng:
+Sau khi điền `.env`, bạn có hai cách chạy:
 
 ```powershell
+# Chỉ API cloud
 .\scripts\start-cloud.ps1
+
+# API cloud và Qwen local cùng lúc, có nút switch trên giao diện
+.\scripts\start.ps1
 ```
 
-Endpoint phải hỗ trợ `POST /chat/completions` và `response_format: {"type":"json_object"}`. `AI_STRICT_JSON_SCHEMA=true` chỉ nên bật cho provider hỗ trợ JSON Schema như llama.cpp. `AI_REDACT_API_KEY=true` giữ cơ chế chống phản chiếu khóa cho cloud; launcher local tự tắt riêng kiểm tra này vì chuỗi `local` không phải bí mật. Không có khóa, giao diện vẫn tải cảnh mẫu tại `/api/demo`. Nếu provider lỗi hoặc JSON không hợp lệ, server trả lỗi thật và không thay thế bằng cảnh mẫu.
+Endpoint phải hỗ trợ `POST /chat/completions` và `response_format: {"type":"json_object"}`. `AI_STRICT_JSON_SCHEMA=true` chỉ nên bật cho provider hỗ trợ JSON Schema như llama.cpp. `AI_REDACT_API_KEY=true` giữ cơ chế chống phản chiếu khóa cho cloud. Launcher local đặt riêng các biến `LOCAL_AI_*`, bật strict schema và tắt kiểm tra phản chiếu cho placeholder `local`; nó không ghi đè cấu hình `AI_*` trong `.env`.
+
+API được chọn mặc định khi khả dụng; nếu không có API thì Local được chọn. Trình duyệt nhớ lựa chọn hợp lệ gần nhất. Một nguồn bị lỗi sẽ trả lỗi rõ ràng và **không** âm thầm chuyển sang nguồn còn lại, nên bạn luôn biết kết quả đến từ đâu. Không có nguồn nào, giao diện vẫn tải cảnh mẫu tại `/api/demo`.
 
 ## Phát triển
 

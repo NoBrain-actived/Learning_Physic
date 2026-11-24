@@ -81,12 +81,12 @@ try {
     Write-Host "Qwen3 4B sẵn sàng tại http://127.0.0.1:$AiPort"
     Write-Host "Physics Studio: http://127.0.0.1:$AppPort"
     Invoke-WithTemporaryEnvironment -Variables @{
-        AI_API_KEY = 'local'
-        AI_BASE_URL = "http://127.0.0.1:$AiPort/v1"
-        AI_MODEL = 'Qwen3-4B-Q4_K_M'
-        AI_TIMEOUT_SECONDS = '600'
-        AI_STRICT_JSON_SCHEMA = 'true'
-        AI_REDACT_API_KEY = 'false'
+        LOCAL_AI_API_KEY = 'local'
+        LOCAL_AI_BASE_URL = "http://127.0.0.1:$AiPort/v1"
+        LOCAL_AI_MODEL = 'Qwen3-4B-Q4_K_M'
+        LOCAL_AI_TIMEOUT_SECONDS = '600'
+        LOCAL_AI_STRICT_JSON_SCHEMA = 'true'
+        LOCAL_AI_REDACT_API_KEY = 'false'
         PORT = "$AppPort"
     } -Action {
         & (Join-Path $PSScriptRoot '..\target\release\physics-studio-rust.exe')
