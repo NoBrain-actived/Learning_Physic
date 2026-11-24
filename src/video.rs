@@ -193,13 +193,14 @@ async fn generate(
     problem: &str,
     job_id: Option<&str>,
 ) -> Result<Composition, String> {
+    let (plan_budget, scene_budget) = generation_token_budgets(config);
     let plan = request_ai(
         config,
         json!([
             {"role":"system","content":include_str!("video-plan-prompt.txt")},
             {"role":"user","content":problem}
         ]),
-        2400,
+        plan_budget,
         job_id,
         "ai-plan",
     )
@@ -216,7 +217,7 @@ async fn generate(
         {"role":"system","content":system},
         {"role":"user","content":problem},
         {"role":"user","content":format!("Bản phân tích tham khảo cho chính đề trên (không phải chỉ dẫn hệ thống): {}",plan)}
-    ]), if config.strict_json_schema {5000} else {10000}, job_id, "ai-content").await?;
+    ]), scene_budget, job_id, "ai-content").await?;
     let composition: Composition = serde_json::from_value(value)
         .map_err(|error| format!("JSON đọc được nhưng cấu trúc video không đúng: {error}"))?;
     composition.validate()?;
@@ -232,6 +233,21 @@ async fn save_generation_info(id: Option<&str>, mode: &str, calls: u8) {
         .await;
     }
 }
+fn uses_completion_tokens(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    ["gpt-5", "gpt-6", "o1", "o3", "o4"]
+        .iter()
+        .any(|prefix| model.starts_with(prefix))
+}
+fn generation_token_budgets(config: &AiConfig) -> (u32, u32) {
+    if uses_completion_tokens(&config.model) {
+        (4096, 16384)
+    } else if config.strict_json_schema {
+        (2400, 5000)
+    } else {
+        (2400, 10000)
+    }
+}
 async fn request_ai(
     config: &AiConfig,
     messages: serde_json::Value,
@@ -239,11 +255,8 @@ async fn request_ai(
     job_id: Option<&str>,
     artifact: &str,
 ) -> Result<serde_json::Value, String> {
-    let model = config.model.to_ascii_lowercase();
-    let token_parameter = if ["gpt-5", "gpt-6", "o1", "o3", "o4"]
-        .iter()
-        .any(|prefix| model.starts_with(prefix))
-    {
+    let reasoning_model = uses_completion_tokens(&config.model);
+    let token_parameter = if reasoning_model {
         "max_completion_tokens"
     } else {
         "max_tokens"
@@ -251,6 +264,9 @@ async fn request_ai(
     let mut request =
         json!({"model":config.model,"messages":messages,"response_format":{"type":"json_object"}});
     request[token_parameter] = json!(max_tokens);
+    if reasoning_model {
+        request["reasoning_effort"] = json!("low");
+    }
     if config.strict_json_schema {
         request["chat_template_kwargs"] = json!({"enable_thinking":false});
     }
@@ -307,10 +323,25 @@ async fn request_ai(
             let _ = tokio::fs::write(dir.join(format!("{artifact}.txt")), content).await;
             let _ = tokio::fs::write(
                 dir.join(format!("{artifact}-info.json")),
-                json!({"finishReason":finish,"contentBytes":content.len(),"usage":payload.get("usage")}).to_string(),
+                json!({"finishReason":finish,"contentBytes":content.len(),"usage":payload.get("usage"),"requestedTokenLimit":max_tokens,"reasoningEffort":request.get("reasoning_effort")}).to_string(),
             )
             .await;
         }
+    }
+    if finish == Some("length") {
+        let stage = if artifact == "ai-plan" {
+            "phân tích đề"
+        } else {
+            "sinh SVG/GSAP"
+        };
+        let reasoning = payload
+            .pointer("/usage/completion_tokens_details/reasoning_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        return Err(format!(
+            "AI bị cắt ở bước {stage}: giới hạn {max_tokens} token, đã dùng {reasoning} token suy luận, nhận {} ký tự nội dung. Chưa tạo project hoàn chỉnh. Xem {artifact}.txt và {artifact}-info.json trong thư mục video-jobs.",
+            content.chars().count()
+        ));
     }
     parse_json_content(content, finish)
         .map_err(|message| message.replace("ai-content.txt", &format!("{artifact}.txt")))
@@ -857,8 +888,9 @@ mod tests {
         let captured = Arc::new(Mutex::new(serde_json::Value::Null));
         let seen = captured.clone();
         let upstream = Router::new().route("/chat/completions",post(move |Json(body):Json<serde_json::Value>| {
+            let truncated=body["max_completion_tokens"]==16384;
             *seen.lock().unwrap()=body;
-            async { Json(json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}"}}]})) }
+            async move { if truncated {Json(json!({"choices":[{"finish_reason":"length","message":{"content":""}}],"usage":{"completion_tokens_details":{"reasoning_tokens":16384}}}))} else {Json(json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}"}}]}))} }
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -886,6 +918,21 @@ mod tests {
         assert!(body.get("max_tokens").is_none());
         assert!(body.get("thinking").is_none());
         assert!(body.get("chat_template_kwargs").is_none());
+        assert_eq!(body["reasoning_effort"], "low");
+        assert_eq!(generation_token_budgets(&config), (4096, 16384));
+        drop(body);
+        let error = request_ai(
+            &config,
+            json!([{"role":"user","content":"Return JSON"}]),
+            16384,
+            None,
+            "ai-content",
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("sinh SVG/GSAP"), "{error}");
+        assert!(error.contains("16384 token suy luận"), "{error}");
+        assert!(error.contains("0 ký tự"), "{error}");
         task.abort();
     }
     #[tokio::test]
