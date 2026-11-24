@@ -239,7 +239,18 @@ async fn request_ai(
     job_id: Option<&str>,
     artifact: &str,
 ) -> Result<serde_json::Value, String> {
-    let mut request = json!({"model":config.model,"messages":messages,"response_format":{"type":"json_object"},"max_tokens":max_tokens});
+    let model = config.model.to_ascii_lowercase();
+    let token_parameter = if ["gpt-5", "gpt-6", "o1", "o3", "o4"]
+        .iter()
+        .any(|prefix| model.starts_with(prefix))
+    {
+        "max_completion_tokens"
+    } else {
+        "max_tokens"
+    };
+    let mut request =
+        json!({"model":config.model,"messages":messages,"response_format":{"type":"json_object"}});
+    request[token_parameter] = json!(max_tokens);
     if config.strict_json_schema {
         request["chat_template_kwargs"] = json!({"enable_thinking":false});
     }
@@ -840,6 +851,42 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+    #[tokio::test]
+    async fn openai_video_request_uses_completion_token_limit() {
+        let captured = Arc::new(Mutex::new(serde_json::Value::Null));
+        let seen = captured.clone();
+        let upstream = Router::new().route("/chat/completions",post(move |Json(body):Json<serde_json::Value>| {
+            *seen.lock().unwrap()=body;
+            async { Json(json!({"choices":[{"finish_reason":"stop","message":{"content":"{\"ok\":true}"}}]})) }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let config = AiConfig {
+            api_key: Some("private-sentinel".into()),
+            base_url: format!("http://{address}"),
+            model: "gpt-6-luna".into(),
+            timeout_seconds: 10,
+            strict_json_schema: false,
+            redact_api_key: true,
+        };
+        let result = request_ai(
+            &config,
+            json!([{"role":"user","content":"Return JSON"}]),
+            2400,
+            None,
+            "ai-plan",
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["ok"], true);
+        let body = captured.lock().unwrap();
+        assert_eq!(body["max_completion_tokens"], 2400);
+        assert!(body.get("max_tokens").is_none());
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("chat_template_kwargs").is_none());
+        task.abort();
     }
     #[tokio::test]
     async fn ship_generation_calls_ai_once_and_never_fills_missing_data_from_reference() {
