@@ -21,7 +21,7 @@ Kết quả nằm trong `video-jobs/local-storyboard-pilot/`: `storyboard.json`,
 
 ## Video HTML/SVG + GSAP (HyperFrames)
 
-Trang chính hiện dùng luồng video mới: nhập đề → AI trả storyboard + SVG/CSS + animation GSAP → xem trước → xuất MP4 bằng HyperFrames. Không cần Blender. Bản Three.js trước đó vẫn mở tại `/classic`.
+Trang chính hiện dùng luồng video mới: nhập đề → AI phân tích và chọn loại cảnh → dựng SVG/CSS + animation GSAP → xem trước → xuất MP4 bằng HyperFrames. Không cần Blender. Bản Three.js trước đó vẫn mở tại `/classic`.
 
 Yêu cầu thêm: Node.js 22+, Chrome và FFmpeg trong PATH. Launcher tự cài dependency tại `render/` (HyperFrames được ghim phiên bản). Chạy `scripts/start-cloud.ps1` để dùng API hoặc `scripts/start.ps1` để dùng đồng thời API/Local. Chỉ chạy một launcher mỗi lần.
 
@@ -36,7 +36,11 @@ Preview chạy trong iframe sandbox, các kết nối mạng của composition b
 
 Prompt video ở `src/video-prompt.txt`. AI hiện trả JSON gồm `title`, `summary`, `duration`, `storyboard`, `warnings`, `svg`, `css`, `animation`. Host đăng ký timeline HyperFrames; model chỉ viết các tween vào `tl` và không cần sinh code quản lý render.
 
-`render/cargo-ship.json` là mẫu tàu chở hàng được dựng và kiểm tra trực tiếp, không phải kết quả của lần sinh AI mới. Mẫu dùng mặt biển phẳng, tàu có container/cabin và chuyển động theo `s = 5τ + 0,025τ²`: tại 50 s đi 312,5 m, tại 100 s đi 750 m. Prompt yêu cầu cảnh vật/chuyển động làm nội dung chính, đồ thị chỉ bổ trợ. SVG SMIL (`animate`, `animateMotion`, `animateTransform`, `set`) bị từ chối vì không tua đồng bộ với GSAP; mọi chuyển động dùng timeline `tl`. Đây là hướng dẫn cho model, chưa phải bộ kiểm tra tự động đảm bảo mọi cảnh AI đều đúng.
+`render/cargo-ship.json` là mẫu tàu chở hàng được dựng và kiểm tra trực tiếp. Luồng **Tạo video bằng AI** đã dùng mẫu này cho tàu đi thẳng trên biển phẳng với vận tốc đầu/cuối không âm và khoảng thời gian được cho rõ. Model chỉ trích số, đơn vị và câu gốc bằng prompt `src/video-plan-prompt.txt`; Rust đối chiếu từng cặp số–đơn vị với đề, đổi đơn vị, tính gia tốc/quãng đường và tạo easing/nhãn từ dữ kiện mới. Không lấy 18/36/100 từ mẫu khi AI thiếu dữ kiện. Ví dụ 18→36 km/h trong 100 s cho 750 m; 36→54 km/h trong 40 s cho 500 m. Gia tốc bằng 0 hoặc âm cũng được xử lý. Cảnh dựng theo mẫu được ghi rõ trong storyboard/lưu ý.
+
+Nhánh tàu dùng một lần gọi AI với giới hạn 2.400 token đầu ra. Dạng chưa có mẫu dùng hai lần: phân tích, rồi sinh SVG/GSAP kèm ví dụ hoàn chỉnh để tham khảo nét vẽ/bố cục; chất lượng nhánh này vẫn phụ thuộc model. Các câu hỏi phụ chỉ được tính khi AI trích kèm số/đơn vị và câu gốc. Hiện thư viện cảnh đã kiểm tra chỉ có tàu; ô tô, mặt nghiêng, gỗ nổi và các dạng khác vẫn dùng nhánh SVG tùy chỉnh. Đây không phải hệ thống tự nhìn ảnh và sửa mọi cảnh.
+
+Mỗi job AI lưu `ai-plan.txt` và `ai-plan-info.json` (finish reason, usage); nhánh SVG lưu thêm `ai-content.txt` và `ai-content-info.json`. `generation-info.json` ghi nhánh dựng và số lần gọi. Dữ kiện sai sẽ báo lỗi, không âm thầm đổi sang video mẫu hay gọi AI lặp vô hạn. SVG SMIL (`animate`, `animateMotion`, `animateTransform`, `set`) bị từ chối vì không tua đồng bộ với GSAP; mọi chuyển động dùng timeline `tl`.
 
 Ứng dụng web tiếng Việt biến đề toán và vật lí thành phân tích có thể kiểm chứng và hình minh họa 2D chạy bằng Three.js. Rust/Axum giữ API key ở máy chủ, gọi endpoint tương thích OpenAI, kiểm tra JSON rồi mới chuyển cảnh tới trình duyệt.
 

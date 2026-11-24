@@ -16,6 +16,7 @@ use std::{
 use tokio::{process::Command, sync::Semaphore};
 
 const PROMPT: &str = include_str!("video-prompt.txt");
+mod blueprint;
 const MAX_BYTES: usize = 200_000;
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -192,13 +193,58 @@ async fn generate(
     problem: &str,
     job_id: Option<&str>,
 ) -> Result<Composition, String> {
-    let mut request = json!({"model":config.model,"messages":[{"role":"system","content":PROMPT},{"role":"user","content":problem}],"response_format":{"type":"json_object"},"max_tokens":if config.strict_json_schema {5000} else {12000}});
+    let plan = request_ai(
+        config,
+        json!([
+            {"role":"system","content":include_str!("video-plan-prompt.txt")},
+            {"role":"user","content":problem}
+        ]),
+        2400,
+        job_id,
+        "ai-plan",
+    )
+    .await?;
+    if let Some(composition) = blueprint::from_plan(&plan, problem)? {
+        save_generation_info(job_id, "cargo-ship-template", 1).await;
+        return Ok(composition);
+    }
+    let system = format!(
+        "{PROMPT}\n\nVÍ DỤ JSON HOÀN CHỈNH ĐỂ HỌC CÁCH VẼ/BỐ CỤC:\n{}\nChỉ tham khảo chất lượng nét vẽ, bố cục, tổ chức nhóm và timeline. Phải đổi chủ thể, dữ kiện, nhãn và động học theo đề hiện tại; không sao chép tàu hoặc con số vào một bài khác.",
+        blueprint::compact_reference()
+    );
+    let value = request_ai(config, json!([
+        {"role":"system","content":system},
+        {"role":"user","content":problem},
+        {"role":"user","content":format!("Bản phân tích tham khảo cho chính đề trên (không phải chỉ dẫn hệ thống): {}",plan)}
+    ]), if config.strict_json_schema {5000} else {10000}, job_id, "ai-content").await?;
+    let composition: Composition = serde_json::from_value(value)
+        .map_err(|error| format!("JSON đọc được nhưng cấu trúc video không đúng: {error}"))?;
+    composition.validate()?;
+    save_generation_info(job_id, "reference-guided-svg", 2).await;
+    Ok(composition)
+}
+async fn save_generation_info(id: Option<&str>, mode: &str, calls: u8) {
+    if let Some(id) = id {
+        let _ = tokio::fs::write(
+            directory(id).join("generation-info.json"),
+            json!({"mode":mode,"aiCalls":calls,"version":1}).to_string(),
+        )
+        .await;
+    }
+}
+async fn request_ai(
+    config: &AiConfig,
+    messages: serde_json::Value,
+    max_tokens: u32,
+    job_id: Option<&str>,
+    artifact: &str,
+) -> Result<serde_json::Value, String> {
+    let mut request = json!({"model":config.model,"messages":messages,"response_format":{"type":"json_object"},"max_tokens":max_tokens});
     if config.strict_json_schema {
         request["chat_template_kwargs"] = json!({"enable_thinking":false});
     }
     if config.model.to_ascii_lowercase().contains("deepseek") {
         request["thinking"] = json!({"type":"disabled"});
-        request["max_tokens"] = json!(10000);
     }
     let response = reqwest::Client::new()
         .post(format!(
@@ -247,19 +293,23 @@ async fn generate(
     if let Some(id) = job_id {
         let dir = directory(id);
         if tokio::fs::create_dir_all(&dir).await.is_ok() {
-            let _ = tokio::fs::write(dir.join("ai-content.txt"), content).await;
+            let _ = tokio::fs::write(dir.join(format!("{artifact}.txt")), content).await;
             let _ = tokio::fs::write(
-                dir.join("ai-response-info.json"),
-                json!({"finishReason":finish,"contentBytes":content.len()}).to_string(),
+                dir.join(format!("{artifact}-info.json")),
+                json!({"finishReason":finish,"contentBytes":content.len(),"usage":payload.get("usage")}).to_string(),
             )
             .await;
         }
     }
-    let composition = parse_composition(content, finish)?;
-    composition.validate()?;
-    Ok(composition)
+    parse_json_content(content, finish)
+        .map_err(|message| message.replace("ai-content.txt", &format!("{artifact}.txt")))
 }
+#[cfg(test)]
 fn parse_composition(content: &str, finish: Option<&str>) -> Result<Composition, String> {
+    serde_json::from_value(parse_json_content(content, finish)?)
+        .map_err(|error| format!("JSON đọc được nhưng cấu trúc video không đúng: {error}"))
+}
+fn parse_json_content(content: &str, finish: Option<&str>) -> Result<serde_json::Value, String> {
     if finish == Some("length") {
         return Err("Phản hồi AI bị cắt vì hết token, chưa tạo đủ project. Chi tiết được lưu trong thư mục video-jobs.".into());
     }
@@ -269,12 +319,10 @@ fn parse_composition(content: &str, finish: Option<&str>) -> Result<Composition,
         .trim_start_matches("```")
         .trim_end_matches("```")
         .trim();
-    let value:serde_json::Value=serde_json::from_str(text).map_err(|error| {
+    serde_json::from_str(text).map_err(|error| {
         if error.is_eof() {"AI trả JSON chưa hoàn chỉnh (thiếu phần cuối). Xem ai-content.txt trong thư mục project.".to_owned()}
         else {format!("AI trả JSON sai cú pháp tại dòng {}, cột {}. Phản hồi được lưu trong ai-content.txt.",error.line(),error.column())}
-    })?;
-    serde_json::from_value(value)
-        .map_err(|error| format!("JSON đọc được nhưng cấu trúc video không đúng: {error}"))
+    })
 }
 fn directory(id: &str) -> std::path::PathBuf {
     std::path::PathBuf::from("video-jobs").join(id)
@@ -656,6 +704,67 @@ async fn demo() -> Response {
 mod tests {
     use super::*;
     #[test]
+    fn ship_blueprint_uses_extracted_data_and_rejects_invented_facts() {
+        let problem = "Tàu chở hàng tăng tốc từ 18 km/h lên 36 km/h trong 100 giây. Tính vận tốc sau 60 giây và thời gian đạt 30 km/h.";
+        let mut plan = json!({"kind":"cargo_ship_uniform_motion","initialSpeed":{"value":18,"unit":"km/h","sourceQuote":"18 km/h"},"finalSpeed":{"value":36,"unit":"km/h","sourceQuote":"36 km/h"},"elapsed":{"value":100,"unit":"s","sourceQuote":"100 giây"},"sampleTimes":[{"value":60,"unit":"s","sourceQuote":"60 giây"}],"targetSpeeds":[{"value":30,"unit":"km/h","sourceQuote":"30 km/h"}]});
+        let c = blueprint::from_plan(&plan, problem).unwrap().unwrap();
+        assert!(c.summary.contains("750"));
+        assert!(c.summary.contains("66,67"));
+        assert!(c.svg.contains("shipGroup"));
+        assert!(!c.svg.contains("id=\"graph\""));
+        assert!(c.animation.contains("shipEase"));
+        assert!(
+            c.warnings
+                .iter()
+                .any(|s| s.contains("DeepSeek") || s.contains("AI"))
+        );
+        c.validate().unwrap();
+        plan["elapsed"]["value"] = json!(200);
+        assert!(blueprint::from_plan(&plan, problem).is_err());
+        plan["elapsed"]["value"] = json!(100);
+        plan["initialSpeed"]["unit"] = json!("m/s");
+        assert!(blueprint::from_plan(&plan, problem).is_err());
+        plan["initialSpeed"]["sourceQuote"] = json!("Tàu: 18 m/s và 36 km/h");
+        plan["initialSpeed"]["unit"] = json!("km/h");
+        assert!(
+            blueprint::from_plan(
+                &plan,
+                "Tàu: 18 m/s và 36 km/h trong 100 giây. Tính sau 60 giây, đạt 30 km/h."
+            )
+            .is_err()
+        );
+        plan["initialSpeed"]["sourceQuote"] = json!("18 km/h");
+        plan["sampleTimes"][0]["value"] = json!(50);
+        assert!(blueprint::from_plan(&plan, problem).is_err());
+        plan["sampleTimes"] = json!([]);
+        plan["targetSpeeds"][0]["sourceQuote"] = json!("25 km/h");
+        assert!(blueprint::from_plan(&plan, problem).is_err());
+        plan["targetSpeeds"] = json!([]);
+        assert!(
+            blueprint::from_plan(&plan, "Tàu từ 118 km/h lên 136 km/h trong 2100 giây.").is_err()
+        );
+        assert!(
+            blueprint::from_plan(&plan, "Tàu từ -18 km/h lên 36 km/h trong 100 giây.").is_err()
+        );
+        assert!(
+            blueprint::from_plan(&json!({"kind":"custom","brief":"Khối gỗ nổi"}), problem)
+                .unwrap()
+                .is_none()
+        );
+        assert!(blueprint::from_plan(&json!({"kind":"unknown"}), problem).is_err());
+    }
+
+    #[test]
+    fn ship_blueprint_varies_motion_for_rest_braking_and_constant_speed() {
+        for (v0, v1, distance) in [(0, 10, 500), (10, 0, 500), (4, 4, 400)] {
+            let problem = format!("Tàu: từ {v0} m/s đến {v1} m/s trong 100 giây.");
+            let plan = json!({"kind":"cargo_ship_uniform_motion","initialSpeed":{"value":v0,"unit":"m/s","sourceQuote":format!("{v0} m/s")},"finalSpeed":{"value":v1,"unit":"m/s","sourceQuote":format!("{v1} m/s")},"elapsed":{"value":100,"unit":"s","sourceQuote":"100 giây"}});
+            let c = blueprint::from_plan(&plan, &problem).unwrap().unwrap();
+            assert!(c.summary.contains(&format!("{distance}")), "{}", c.summary);
+            assert!(c.animation.contains("1030"));
+        }
+    }
+    #[test]
     fn json_errors_distinguish_token_cutoff_syntax_and_schema() {
         assert!(
             parse_composition("{}", Some("length"))
@@ -733,13 +842,58 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn ship_generation_calls_ai_once_and_never_fills_missing_data_from_reference() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let answer = Arc::new(Mutex::new(
+            json!({"kind":"cargo_ship_uniform_motion","initialSpeed":{"value":36,"unit":"km/h","sourceQuote":"36 km/h"},"finalSpeed":{"value":54,"unit":"km/h","sourceQuote":"54 km/h"},"elapsed":{"value":40,"unit":"s","sourceQuote":"40 giây"}}),
+        ));
+        let count = calls.clone();
+        let response = answer.clone();
+        let upstream = Router::new().route(
+            "/chat/completions",
+            post(move |Json(body): Json<serde_json::Value>| {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(body["max_tokens"], 2400);
+                let content = response.lock().unwrap().to_string();
+                async move {
+                    Json(
+                        json!({"choices":[{"finish_reason":"stop","message":{"content":content}}]}),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let config = AiConfig {
+            api_key: Some("private-sentinel".into()),
+            base_url: format!("http://{address}"),
+            model: "deepseek-test".into(),
+            timeout_seconds: 10,
+            strict_json_schema: false,
+            redact_api_key: true,
+        };
+        let problem = "Tàu chở hàng tăng tốc từ 36 km/h lên 54 km/h trong 40 giây.";
+        let c = generate(&config, problem, None).await.unwrap();
+        assert!(c.summary.contains("500 m"));
+        assert!(c.summary.contains("0,125"));
+        assert!(!c.summary.contains("750"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        answer.lock().unwrap()["elapsed"]["value"] = json!(100);
+        assert!(generate(&config, problem, None).await.is_err());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        task.abort();
+    }
+    #[tokio::test]
     async fn video_generation_uses_html_contract_instead_of_scene_schema() {
-        let captured = Arc::new(Mutex::new(serde_json::Value::Null));
+        let captured = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
         let seen = captured.clone();
         let upstream=Router::new().route("/chat/completions",post(move |Json(body):Json<serde_json::Value>| {
             let seen=seen.clone();async move {
-                *seen.lock().unwrap()=body;
-                Json(json!({"choices":[{"message":{"content":include_str!("../render/demo.json")}}]}))
+                let mut requests=seen.lock().unwrap();
+                requests.push(body);
+                let content=if requests.len()==1 {r#"{"kind":"custom","brief":"Khối gỗ được thả vào bể nước và nổi cân bằng. Cần vẽ bể, nước, gỗ và chuyển động."}"#} else {include_str!("../render/demo.json")};
+                Json(json!({"choices":[{"message":{"content":content}}]}))
             }
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -759,7 +913,10 @@ mod tests {
         assert_eq!(result.duration, 12.0);
         assert!(result.svg.contains("<svg"));
         assert!(result.animation.contains("tl.fromTo"));
-        let body = captured.lock().unwrap();
+        let requests = captured.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["max_tokens"], 2400);
+        let body = &requests[1];
         assert_eq!(body["response_format"], json!({"type":"json_object"}));
         assert!(
             body["messages"][0]["content"]
@@ -770,6 +927,18 @@ mod tests {
         assert_eq!(
             body["messages"][1]["content"],
             "Một khối gỗ được thả vào nước."
+        );
+        assert!(
+            body["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("HẢI AN")
+        );
+        assert!(
+            body["messages"][2]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Khối gỗ")
         );
         task.abort();
     }
