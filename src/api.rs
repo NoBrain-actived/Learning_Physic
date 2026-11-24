@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{
-    config::AppConfig,
+    config::{AiConfig, AppConfig},
     scene::{ValidatedResponse, validate_response},
 };
 
@@ -41,7 +41,7 @@ pub enum ProviderError {
 pub trait AiProvider: Send + Sync {
     async fn analyze(
         &self,
-        config: &AppConfig,
+        config: &AiConfig,
         problem: &str,
     ) -> Result<ProviderResponse, ProviderError>;
 }
@@ -69,7 +69,7 @@ impl Default for HttpAiProvider {
 impl AiProvider for HttpAiProvider {
     async fn analyze(
         &self,
-        config: &AppConfig,
+        config: &AiConfig,
         problem: &str,
     ) -> Result<ProviderResponse, ProviderError> {
         let key = config
@@ -261,10 +261,24 @@ pub fn app_router(state: AppState) -> Router {
 }
 
 async fn status(State(state): State<AppState>) -> Json<Value> {
+    let api_available = state.config.cloud.api_key.is_some();
+    let local_available = state.config.local.is_some();
+    let default_provider = if api_available {
+        Some("api")
+    } else if local_available {
+        Some("local")
+    } else {
+        None
+    };
     Json(json!({
-        "ai": state.config.api_key.is_some(),
-        "model": state.config.model,
-        "timeoutSeconds": state.config.timeout_seconds,
+        "providers": {
+            "api": {"available": api_available, "model": state.config.cloud.model},
+            "local": {
+                "available": local_available,
+                "model": state.config.local.as_ref().map(|config| config.model.as_str())
+            }
+        },
+        "defaultProvider": default_provider,
     }))
 }
 
@@ -280,6 +294,7 @@ async fn demo() -> Response {
 #[derive(Deserialize)]
 struct AnalyzeRequest {
     problem: String,
+    provider: String,
 }
 
 async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeRequest>) -> Response {
@@ -290,13 +305,18 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
             "Đề bài phải có từ 15 đến 6.000 ký tự.",
         );
     }
-    if state.config.api_key.is_none() {
-        return error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Chưa cấu hình API AI. Bạn vẫn có thể mở cảnh mẫu.",
-        );
-    }
-    let provider_response = match state.provider.analyze(&state.config, problem).await {
+    let selected_config = match request.provider.as_str() {
+        "api" if state.config.cloud.api_key.is_some() => &state.config.cloud,
+        "local" if state.config.local.is_some() => state.config.local.as_ref().unwrap(),
+        "api" | "local" => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "Nguồn AI đã chọn hiện không khả dụng.",
+            );
+        }
+        _ => return error(StatusCode::BAD_REQUEST, "Nguồn AI không hợp lệ."),
+    };
+    let provider_response = match state.provider.analyze(selected_config, problem).await {
         Ok(response) => response,
         Err(ProviderError::Timeout) => {
             return error(
@@ -312,8 +332,8 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
         }
     };
     if provider_response.content.len() > MAX_PROVIDER_BYTES
-        || (state.config.redact_api_key
-            && state.config.api_key.as_deref().is_some_and(|key| {
+        || (selected_config.redact_api_key
+            && selected_config.api_key.as_deref().is_some_and(|key| {
                 !key.is_empty()
                     && (provider_response.content.contains(key)
                         || provider_response.model.contains(key))

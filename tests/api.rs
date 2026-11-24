@@ -8,7 +8,7 @@ use axum::{
 };
 use physics_studio_rust::{
     api::{AiProvider, AppState, HttpAiProvider, ProviderError, ProviderResponse, app_router},
-    config::AppConfig,
+    config::{AiConfig, AppConfig},
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -20,37 +20,68 @@ struct StubProvider {
     result: Result<ProviderResponse, ProviderError>,
 }
 
+#[derive(Clone)]
+struct RecordingProvider {
+    calls: Arc<Mutex<Vec<String>>>,
+    result: Result<ProviderResponse, ProviderError>,
+}
+
+#[async_trait]
+impl AiProvider for RecordingProvider {
+    async fn analyze(
+        &self,
+        config: &AiConfig,
+        _problem: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        self.calls.lock().unwrap().push(config.model.clone());
+        self.result.clone()
+    }
+}
+
 #[async_trait]
 impl AiProvider for StubProvider {
     async fn analyze(
         &self,
-        _config: &AppConfig,
+        _config: &AiConfig,
         _problem: &str,
     ) -> Result<ProviderResponse, ProviderError> {
         self.result.clone()
     }
 }
 
-fn config(key: Option<&str>) -> AppConfig {
-    AppConfig {
+fn ai_config(key: Option<&str>, model: &str) -> AiConfig {
+    AiConfig {
         api_key: key.map(str::to_owned),
         base_url: "https://example.invalid/v1".to_owned(),
-        model: "test-model".to_owned(),
+        model: model.to_owned(),
         timeout_seconds: 30,
-        port: 3000,
-        static_root: PathBuf::from("web/dist"),
         strict_json_schema: false,
         redact_api_key: true,
     }
 }
 
+fn config(cloud_key: Option<&str>, with_local: bool) -> AppConfig {
+    AppConfig {
+        cloud: ai_config(cloud_key, "cloud-model"),
+        local: with_local.then(|| {
+            let mut local = ai_config(Some("local"), "local-model");
+            local.redact_api_key = false;
+            local.strict_json_schema = true;
+            local
+        }),
+        port: 3000,
+        static_root: PathBuf::from("web/dist"),
+    }
+}
+
 async fn send_with_provider(provider: Arc<dyn AiProvider>, key: &str) -> (StatusCode, String) {
-    send_with_state_and_provider(AppState::new(config(Some(key))), provider).await
+    send_with_state_and_provider(AppState::new(config(Some(key), false)), provider, "api").await
 }
 
 async fn send_with_state_and_provider(
     state: AppState,
     provider: Arc<dyn AiProvider>,
+    selected: &str,
 ) -> (StatusCode, String) {
     let app = app_router(state.with_provider(provider));
     let request = Request::builder()
@@ -58,7 +89,7 @@ async fn send_with_state_and_provider(
         .uri("/api/analyze")
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({"problem": "Mô phỏng chuyển động của một vật trong không gian."}).to_string(),
+            json!({"problem": "Mô phỏng chuyển động của một vật trong không gian.", "provider": selected}).to_string(),
         ))
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
@@ -109,12 +140,18 @@ async fn send(
 
 #[tokio::test]
 async fn status_and_demo_work_without_ai_configuration() {
-    let state = AppState::new(config(None));
+    let state = AppState::new(config(None, false));
     let (status, value) = send(state.clone(), "GET", "/api/status", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         value,
-        json!({"ai": false, "model": "test-model", "timeoutSeconds": 30})
+        json!({
+            "providers": {
+                "api": {"available": false, "model": "cloud-model"},
+                "local": {"available": false, "model": Value::Null}
+            },
+            "defaultProvider": Value::Null
+        })
     );
 
     let (status, value) = send(state, "GET", "/api/demo", None).await;
@@ -124,13 +161,101 @@ async fn status_and_demo_work_without_ai_configuration() {
 }
 
 #[tokio::test]
+async fn status_reports_both_providers_without_credentials() {
+    let state = AppState::new(config(Some("cloud-secret"), true));
+    let (status, value) = send(state, "GET", "/api/status", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        value["providers"]["api"],
+        json!({"available": true, "model": "cloud-model"})
+    );
+    assert_eq!(
+        value["providers"]["local"],
+        json!({"available": true, "model": "local-model"})
+    );
+    assert_eq!(value["defaultProvider"], "api");
+    let serialized = value.to_string();
+    assert!(!serialized.contains("cloud-secret"));
+    assert!(!serialized.contains("https://example.invalid"));
+}
+
+#[tokio::test]
+async fn status_defaults_to_local_when_cloud_is_unavailable() {
+    let state = AppState::new(config(None, true));
+    let (status, value) = send(state, "GET", "/api/status", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["defaultProvider"], "local");
+}
+
+#[tokio::test]
+async fn analyze_routes_explicit_provider_to_its_configuration() {
+    for (selected, expected_model) in [("api", "cloud-model"), ("local", "local-model")] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(RecordingProvider {
+            calls: calls.clone(),
+            result: Ok(ProviderResponse {
+                model: expected_model.to_owned(),
+                content: provider_content(),
+            }),
+        });
+        let (status, body) = send_with_state_and_provider(
+            AppState::new(config(Some("secret"), true)),
+            provider,
+            selected,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(calls.lock().unwrap().as_slice(), [expected_model]);
+    }
+}
+
+#[tokio::test]
+async fn analyze_rejects_unavailable_or_unknown_provider_without_calling_ai() {
+    for selected in ["local", "other"] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(RecordingProvider {
+            calls: calls.clone(),
+            result: Ok(ProviderResponse {
+                model: "unused".to_owned(),
+                content: provider_content(),
+            }),
+        });
+        let (status, _) = send_with_state_and_provider(
+            AppState::new(config(Some("secret"), false)),
+            provider,
+            selected,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(calls.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn provider_failure_does_not_fall_back() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(RecordingProvider {
+        calls: calls.clone(),
+        result: Err(ProviderError::Request("local failed".to_owned())),
+    });
+    let (status, _) = send_with_state_and_provider(
+        AppState::new(config(Some("secret"), true)),
+        provider,
+        "local",
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(calls.lock().unwrap().as_slice(), ["local-model"]);
+}
+
+#[tokio::test]
 async fn analyze_rejects_short_input_before_provider() {
-    let state = AppState::new(config(Some("secret")));
+    let state = AppState::new(config(Some("secret"), true));
     let (status, value) = send(
         state,
         "POST",
         "/api/analyze",
-        Some(json!({"problem": "ngắn"})),
+        Some(json!({"problem": "ngắn", "provider": "api"})),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -139,26 +264,26 @@ async fn analyze_rejects_short_input_before_provider() {
 
 #[tokio::test]
 async fn analyze_requires_server_side_ai_configuration() {
-    let state = AppState::new(config(None));
+    let state = AppState::new(config(None, false));
     let (status, value) = send(
         state,
         "POST",
         "/api/analyze",
-        Some(json!({"problem": "Mô phỏng một vật rơi tự do."})),
+        Some(json!({"problem": "Mô phỏng một vật rơi tự do.", "provider": "api"})),
     )
     .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(value["source"], Value::Null);
 }
 
 #[tokio::test]
 async fn valid_provider_json_is_validated_and_returned() {
-    let state = AppState::new(config(Some("secret")));
+    let state = AppState::new(config(Some("secret"), true));
     let (status, value) = send(
         state,
         "POST",
         "/api/analyze",
-        Some(json!({"problem": "Mô phỏng chuyển động của một con lắc đơn."})),
+        Some(json!({"problem": "Mô phỏng chuyển động của một con lắc đơn.", "provider": "api"})),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -175,13 +300,14 @@ async fn invalid_provider_json_returns_no_scene() {
             content: "{\"title\":\"x\"}".to_owned(),
         }),
     });
-    let app = app_router(AppState::new(config(Some("secret"))).with_provider(provider));
+    let app = app_router(AppState::new(config(Some("secret"), false)).with_provider(provider));
     let request = Request::builder()
         .method("POST")
         .uri("/api/analyze")
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({"problem": "Mô phỏng một vật chuyển động thẳng đều."}).to_string(),
+            json!({"problem": "Mô phỏng một vật chuyển động thẳng đều.", "provider": "api"})
+                .to_string(),
         ))
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
@@ -198,13 +324,13 @@ async fn provider_errors_never_expose_api_key() {
             "upstream rejected secret-key".to_owned(),
         )),
     });
-    let app = app_router(AppState::new(config(Some("secret-key"))).with_provider(provider));
+    let app = app_router(AppState::new(config(Some("secret-key"), false)).with_provider(provider));
     let request = Request::builder()
         .method("POST")
         .uri("/api/analyze")
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({"problem": "Mô phỏng một vật chuyển động với gia tốc không đổi."}).to_string(),
+            json!({"problem": "Mô phỏng một vật chuyển động với gia tốc không đổi.", "provider": "api"}).to_string(),
         ))
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
@@ -239,15 +365,14 @@ async fn successful_provider_content_and_model_cannot_reflect_api_key() {
 
 #[tokio::test]
 async fn managed_local_placeholder_is_not_treated_as_a_secret() {
-    let mut cfg = config(Some("local"));
-    cfg.redact_api_key = false;
+    let cfg = config(None, true);
     let provider = Arc::new(StubProvider {
         result: Ok(ProviderResponse {
             model: "Qwen3-4B-Q4_K_M".to_owned(),
             content: provider_content().replace("Con lắc đơn", "Mô phỏng local"),
         }),
     });
-    let (status, body) = send_with_state_and_provider(AppState::new(cfg), provider).await;
+    let (status, body) = send_with_state_and_provider(AppState::new(cfg), provider, "local").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
@@ -281,7 +406,7 @@ async fn http_provider_sends_the_complete_scene_contract() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
-    let mut cfg = config(Some("secret"));
+    let mut cfg = ai_config(Some("secret"), "test-model");
     cfg.base_url = format!("http://{address}");
     cfg.strict_json_schema = true;
     let result = HttpAiProvider::new()
@@ -370,7 +495,7 @@ async fn http_provider_keeps_json_object_for_generic_providers() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
-    let mut cfg = config(Some("secret"));
+    let mut cfg = ai_config(Some("secret"), "test-model");
     cfg.base_url = format!("http://{address}");
     HttpAiProvider::new()
         .analyze(&cfg, "Một vật rơi tự do từ độ cao hai mươi mét.")
@@ -395,7 +520,7 @@ async fn http_provider_rejects_chunked_oversized_bodies() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
-    let mut cfg = config(Some("secret"));
+    let mut cfg = ai_config(Some("secret"), "test-model");
     cfg.base_url = format!("http://{address}");
     let error = HttpAiProvider::new()
         .analyze(&cfg, "Một vật rơi tự do từ độ cao hai mươi mét.")

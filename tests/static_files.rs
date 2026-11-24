@@ -4,21 +4,24 @@ use axum::{
 };
 use physics_studio_rust::{
     api::{AppState, app_router},
-    config::AppConfig,
+    config::{AiConfig, AppConfig},
 };
 use std::{fs, path::Path};
 use tower::ServiceExt;
 
 fn state(root: &Path) -> AppState {
     AppState::new(AppConfig {
-        api_key: None,
-        base_url: "https://example.invalid/v1".to_owned(),
-        model: "test-model".to_owned(),
-        timeout_seconds: 30,
+        cloud: AiConfig {
+            api_key: None,
+            base_url: "https://example.invalid/v1".to_owned(),
+            model: "test-model".to_owned(),
+            timeout_seconds: 30,
+            strict_json_schema: false,
+            redact_api_key: true,
+        },
+        local: None,
         port: 3000,
         static_root: root.to_path_buf(),
-        strict_json_schema: false,
-        redact_api_key: true,
     })
 }
 
