@@ -19,6 +19,19 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 h1 { margin: 38px 0 14px; max-width: 11ch; font-size: clamp(36px, 4vw, 58px); line-height: .96; letter-spacing: -.055em; font-weight: 650; }
 .composer > p { color: #8ca8b7; line-height: 1.65; max-width: 46ch; }
 label { display: block; margin: 34px 0 10px; font-size: 13px; font-weight: 650; }
+.provider-picker { margin: 28px 0 0; padding: 0; border: 0; }
+.provider-picker legend { margin-bottom: 10px; color: #8ca8b7; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.provider-options { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; padding: 1px; background: #244154; border: 1px solid #244154; border-radius: 4px; }
+.provider-option { position: relative; margin: 0; cursor: pointer; background: #07131f; }
+.provider-option input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.provider-option span { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 8px; min-height: 58px; padding: 14px; border: 1px solid transparent; transition: background .16s, border-color .16s; }
+.provider-option strong { color: #e8f4f8; font-size: 13px; }
+.provider-option small { color: #6f8d9f; font-size: 10px; font-weight: 600; }
+.provider-option input:checked + span { border-color: #52d6d3; background: #102a38; box-shadow: inset 0 -2px #52d6d3; }
+.provider-option input:focus-visible + span { outline: 2px solid #52d6d3; outline-offset: 3px; }
+.provider-option.unavailable { cursor: not-allowed; }
+.provider-option.unavailable span { opacity: .38; }
+#provider-help { min-height: 18px; margin: 8px 0 0; color: #8ca8b7; font-size: 11px; line-height: 1.5; }
 textarea { width: 100%; min-height: 190px; resize: vertical; padding: 18px; color: #e8f4f8; background: #07131f; border: 1px solid #31536a; border-radius: 3px; line-height: 1.55; }
 textarea::placeholder { color: #587184; }
 .composer-actions { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-top: 12px; }

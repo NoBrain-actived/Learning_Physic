@@ -2,6 +2,7 @@ import './style.css';
 import { RequestGate, ownedRequest, type RequestToken } from './app-state';
 import { startRecording, type RecorderLike } from './recording';
 import { PhysicsRenderer } from './renderer';
+import { analysisPayload, chooseProvider, type ProviderId, type ProviderStatus } from './provider';
 import type { PhysicsResponse } from './types';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,6 +20,9 @@ let time = 0;
 let previous = 0;
 let toastTimer = 0;
 let recording: { recorder: RecorderLike; start: number; duration: number } | null = null;
+let providerStatus: ProviderStatus | null = null;
+let selectedProvider: ProviderId | null = null;
+const providerInputs = [...document.querySelectorAll<HTMLInputElement>('input[name="provider"]')];
 
 const emptyResponse = (): PhysicsResponse => ({ title: '', summary: '', analysis: { givens: [], questions: [], principles: [], calculations: [], answers: [], visualPlan: [] }, assumptions: [], warnings: [], prompt: '', scene: null, source: 'demo' });
 
@@ -44,6 +48,32 @@ function updateControls(): void {
   element<HTMLButtonElement>('generate').disabled = Boolean(request) || Boolean(recording);
   element<HTMLButtonElement>('demo').disabled = Boolean(request) || Boolean(recording);
   problem.disabled = Boolean(recording);
+  for (const input of providerInputs) {
+    const provider = input.value as ProviderId;
+    input.disabled = Boolean(request) || Boolean(recording) || !providerStatus?.providers[provider].available;
+  }
+}
+
+function renderProviderControls(): void {
+  for (const input of providerInputs) input.checked = input.value === selectedProvider;
+  const available = providerStatus && (providerStatus.providers.api.available || providerStatus.providers.local.available);
+  element('connection-dot').classList.toggle('online', Boolean(available));
+  if (!providerStatus || !selectedProvider) {
+    element('provider-help').textContent = 'Chưa có nguồn AI khả dụng. Bạn vẫn có thể mở cảnh mẫu.';
+    element('connection-label').textContent = 'Chế độ mẫu · chưa cấu hình AI';
+  } else {
+    const info = providerStatus.providers[selectedProvider];
+    const label = selectedProvider === 'api' ? 'API' : 'Local';
+    element('provider-help').textContent = `${label} đang được chọn${info.model ? ` · ${info.model}` : ''}.`;
+    element('connection-label').textContent = `${label} sẵn sàng${info.model ? ` · ${info.model}` : ''}`;
+  }
+  for (const provider of ['api', 'local'] as const) {
+    const option = document.querySelector<HTMLElement>(`[data-provider="${provider}"]`);
+    option?.classList.toggle('unavailable', !providerStatus?.providers[provider].available);
+    const input = providerInputs.find((item) => item.value === provider);
+    if (option && input) option.title = input.disabled && !providerStatus?.providers[provider].available ? 'Nguồn này chưa được cấu hình.' : '';
+  }
+  updateControls();
 }
 
 function clearScene(message: string): void {
@@ -80,7 +110,7 @@ function showResult(response: PhysicsResponse): void {
   setPlaying(Boolean(response.scene));
   element('scene-title').textContent = response.title;
   element('scene-caption').textContent = response.scene?.caption || 'Không có cảnh động cho kết quả này.';
-  element('scene-source').textContent = response.source === 'demo' ? 'CẢNH MẪU · KHÔNG TỐN API' : 'CẢNH MỚI · DO AI ĐẶC TẢ';
+  element('scene-source').textContent = response.source === 'demo' ? 'CẢNH MẪU · KHÔNG TỐN API' : `CẢNH MỚI · ${response.providerModel || 'AI'}`;
   element('analysis-title').textContent = response.title;
   element('analysis-summary').textContent = response.summary;
   list('givens', response.analysis.givens);
@@ -134,11 +164,22 @@ problem.addEventListener('input', () => {
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
+  if (!selectedProvider) { toast('Chưa có nguồn AI khả dụng. Hãy kiểm tra cấu hình máy chủ.'); return; }
   gate.edit(problem.value);
   const token = gate.begin();
   if (!token) { toast('Hãy nhập đề bài từ 15 đến 6.000 ký tự.'); problem.focus(); return; }
-  void fetchScene('/api/analyze', token, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ problem: token.problem }) });
+  const provider = selectedProvider;
+  void fetchScene('/api/analyze', token, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(analysisPayload(token.problem, provider)) });
 });
+
+for (const input of providerInputs) {
+  input.addEventListener('change', () => {
+    if (!input.checked || input.disabled) return;
+    selectedProvider = input.value as ProviderId;
+    localStorage.setItem('physics-provider', selectedProvider);
+    renderProviderControls();
+  });
+}
 
 element('demo').addEventListener('click', () => { void fetchScene('/api/demo', gate.snapshot()); });
 element('play').addEventListener('click', () => setPlaying(!playing));
@@ -200,9 +241,15 @@ function frame(now: number): void {
 new ResizeObserver(() => renderer.resize()).observe(canvas.parentElement!);
 requestAnimationFrame(frame);
 updateControls();
-fetch('/api/status').then((response) => response.json()).then((status: { ai: boolean; model: string }) => {
-  element('connection-dot').classList.toggle('online', status.ai);
-  element('connection-label').textContent = status.ai ? `AI sẵn sàng · ${status.model}` : 'Chế độ mẫu · chưa cấu hình AI';
-}).catch(() => { element('connection-label').textContent = 'Không kết nối được Rust server'; });
+fetch('/api/status').then((response) => response.json()).then((status: ProviderStatus) => {
+  providerStatus = status;
+  selectedProvider = chooseProvider(status, localStorage.getItem('physics-provider'));
+  if (selectedProvider) localStorage.setItem('physics-provider', selectedProvider);
+  renderProviderControls();
+}).catch(() => {
+  element('provider-help').textContent = 'Không đọc được trạng thái nguồn AI.';
+  element('connection-label').textContent = 'Không kết nối được Rust server';
+  updateControls();
+});
 void fetchScene('/api/demo', gate.snapshot());
 

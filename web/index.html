@@ -18,6 +18,20 @@
         <h1 id="composer-title">Từ dữ kiện đến chuyển động.</h1>
         <p>Nhập một bài vật lí. AI chỉ tạo đặc tả; Three.js mới là nơi dựng và chạy cảnh.</p>
         <form id="problem-form">
+          <fieldset class="provider-picker" id="provider-picker">
+            <legend>Nguồn phân tích</legend>
+            <div class="provider-options">
+              <label class="provider-option" data-provider="api">
+                <input type="radio" name="provider" value="api" disabled>
+                <span><strong>API</strong><small>Mạnh và nhanh</small></span>
+              </label>
+              <label class="provider-option" data-provider="local">
+                <input type="radio" name="provider" value="local" disabled>
+                <span><strong>Local</strong><small>Miễn phí</small></span>
+              </label>
+            </div>
+            <p id="provider-help">Đang kiểm tra các nguồn AI…</p>
+          </fieldset>
           <label for="problem">Nội dung cần minh họa</label>
           <textarea id="problem" maxlength="6000" required placeholder="Ví dụ: Thả đồng thời hai quả cầu từ độ cao 20 m trong chân không, g = 10 m/s². So sánh thời gian rơi."></textarea>
           <div class="composer-actions">
