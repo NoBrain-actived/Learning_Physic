@@ -44,7 +44,9 @@ Tại T=9s (τ=5s), nhóm xe phải ở x=512,5,y=490. Tại T=14s, x=950. Nhãn
 - SVG dùng y hướng xuống. Transform GSAP trong đơn vị SVG, không đặt CSS transform trên phần tử GSAP điều khiển. Mọi dịch chuyển dựa trên tọa độ gốc của phần tử; hãy tính trước vị trí ở đầu và cuối.
 - Mọi thuộc tính số SVG phải là số đã tính xong: viết x2="213.136", không viết x2="100+8*14.142". Không đặt biểu thức toán vào path, points, transform hoặc thuộc tính tọa độ.
 - GSAP có thể điều khiển x,y,rotation,scale,opacity và attr cho SVG (ví dụ attr:{y:350,height:180}). Không thêm plugin như DrawSVG, MorphSVG. Vẽ đường dần bằng strokeDasharray/strokeDashoffset nếu cần.
-- Không dùng thuộc tính text vì TextPlugin chưa cài. Chuẩn bị trước nhiều nhãn SVG, rồi đổi opacity theo timeline để hiển thị giá trị theo thời gian.
+- TextPlugin được host đăng ký: có thể dùng tl.set('#label',{text:'Nội dung'},thời_điểm). Ưu tiên đổi nhãn tức thời, không chạy chữ từng ký tự cho giá trị số đo.
+- Cú pháp bắt buộc: tl.to(target, toVars, position); tl.fromTo(target, fromVars, toVars, position). Ví dụ đúng: tl.to('#label',{text:'5 m/s',duration:0.1},2). Không viết tl.fromTo('#label',{text:'5 m/s',duration:0.1},2) vì thiếu fromVars/toVars.
+- Không dùng onUpdate, onStart, onComplete hoặc tl.call để thêm/sửa tween trong tl đang chạy. Xây mọi tween một lần trước khi đăng ký. Muốn đổi số theo mốc thời gian, tạo các tl.set ở thời điểm tuyệt đối ngay trong mã khởi tạo, không đặt chúng bên trong callback.
 - Không tween visibility/display; dùng opacity trên nhóm con. Không để toàn bộ cảnh là một hình tĩnh.
 
 CHẤT LƯỢNG GIẢNG DẠY:

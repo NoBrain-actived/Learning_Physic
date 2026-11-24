@@ -163,7 +163,7 @@ async fn create(State(state): State<AppState>, Json(input): Json<Input>) -> Resp
         );
     }
     tokio::spawn(async move {
-        match generate(&config, &input.problem).await {
+        match generate(&config, &input.problem, Some(&id)).await {
             Ok(composition) => {
                 if let Err(_) = prepare(&id, &composition).await {
                     update(&id, |j| {
@@ -182,14 +182,18 @@ async fn create(State(state): State<AppState>, Json(input): Json<Input>) -> Resp
     });
     (StatusCode::ACCEPTED, Json(job)).into_response()
 }
-async fn generate(config: &AiConfig, problem: &str) -> Result<Composition, String> {
+async fn generate(
+    config: &AiConfig,
+    problem: &str,
+    job_id: Option<&str>,
+) -> Result<Composition, String> {
     let mut request = json!({"model":config.model,"messages":[{"role":"system","content":PROMPT},{"role":"user","content":problem}],"response_format":{"type":"json_object"},"max_tokens":if config.strict_json_schema {5000} else {12000}});
     if config.strict_json_schema {
         request["chat_template_kwargs"] = json!({"enable_thinking":false});
     }
     if config.model.to_ascii_lowercase().contains("deepseek") {
         request["thinking"] = json!({"type":"disabled"});
-        request["max_tokens"] = json!(7000);
+        request["max_tokens"] = json!(10000);
     }
     let response = reqwest::Client::new()
         .post(format!(
@@ -232,17 +236,40 @@ async fn generate(config: &AiConfig, problem: &str) -> Result<Composition, Strin
     {
         return Err("Phản hồi bị từ chối vì chứa thông tin bí mật.".into());
     }
-    let composition: Composition = serde_json::from_str(
-        content
-            .trim()
-            .trim_start_matches("```json")
-            .trim_start_matches("```")
-            .trim_end_matches("```")
-            .trim(),
-    )
-    .map_err(|_| "AI trả JSON sai định dạng. Hãy tạo lại video.")?;
+    let finish = payload
+        .pointer("/choices/0/finish_reason")
+        .and_then(|v| v.as_str());
+    if let Some(id) = job_id {
+        let dir = directory(id);
+        if tokio::fs::create_dir_all(&dir).await.is_ok() {
+            let _ = tokio::fs::write(dir.join("ai-content.txt"), content).await;
+            let _ = tokio::fs::write(
+                dir.join("ai-response-info.json"),
+                json!({"finishReason":finish,"contentBytes":content.len()}).to_string(),
+            )
+            .await;
+        }
+    }
+    let composition = parse_composition(content, finish)?;
     composition.validate()?;
     Ok(composition)
+}
+fn parse_composition(content: &str, finish: Option<&str>) -> Result<Composition, String> {
+    if finish == Some("length") {
+        return Err("Phản hồi AI bị cắt vì hết token, chưa tạo đủ project. Chi tiết được lưu trong thư mục video-jobs.".into());
+    }
+    let text = content
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let value:serde_json::Value=serde_json::from_str(text).map_err(|error| {
+        if error.is_eof() {"AI trả JSON chưa hoàn chỉnh (thiếu phần cuối). Xem ai-content.txt trong thư mục project.".to_owned()}
+        else {format!("AI trả JSON sai cú pháp tại dòng {}, cột {}. Phản hồi được lưu trong ai-content.txt.",error.line(),error.column())}
+    })?;
+    serde_json::from_value(value)
+        .map_err(|error| format!("JSON đọc được nhưng cấu trúc video không đúng: {error}"))
 }
 fn directory(id: &str) -> std::path::PathBuf {
     std::path::PathBuf::from("video-jobs").join(id)
@@ -251,7 +278,7 @@ fn timeline_script(animation: &str, duration: f64) -> String {
     let declaration = regex::Regex::new(r"\b(?:const|let|var)\s+tl\s*=\s*gsap\.timeline\s*\(\s*\{\s*paused\s*:\s*true\s*,?\s*\}\s*\)\s*;?").unwrap();
     let animation = declaration.replace_all(animation, "");
     format!(
-        "const tl=gsap.timeline({{paused:true}});\n{animation}\n;tl.to({{}},{{duration:0.001}},{});\nwindow.__timelines={{main:tl}};\n",
+        "const tl=gsap.timeline({{paused:true}});\nconst nativeFromTo=tl.fromTo;\ntl.fromTo=function(target,fromVars,toVars,position){{if(typeof toVars==='number'||typeof toVars==='string'){{return this.to(target,fromVars,toVars);}}return nativeFromTo.call(this,target,fromVars,toVars,position);}};\n{animation}\n;tl.to({{}},{{duration:0.001}},{});\nwindow.__timelines={{main:tl}};\n",
         duration - 0.001
     )
 }
@@ -265,6 +292,11 @@ async fn prepare(
     tokio::fs::copy(
         "render/node_modules/gsap/dist/gsap.min.js",
         dir.join("assets/gsap.min.js"),
+    )
+    .await?;
+    tokio::fs::copy(
+        "render/node_modules/gsap/dist/TextPlugin.min.js",
+        dir.join("assets/TextPlugin.min.js"),
     )
     .await?;
     let encoded = serde_json::to_vec_pretty(composition)?;
@@ -287,7 +319,7 @@ fn composition_html(composition: &Composition) -> String {
         composition.duration,
         normalize_coordinates(&composition.svg),
         timeline_script(&composition.animation, composition.duration)
-    )
+    ).replace("</script><script>const tl=", "</script><script src=\"assets/TextPlugin.min.js\"></script><script>gsap.registerPlugin(TextPlugin);\nconst tl=")
 }
 fn normalize_coordinates(svg: &str) -> String {
     let attr = regex::Regex::new(
@@ -459,6 +491,10 @@ async fn preview(Path(id): Path<String>) -> Response {
             let gsap = tokio::fs::read_to_string("render/node_modules/gsap/dist/gsap.min.js")
                 .await
                 .unwrap_or_default();
+            let text_plugin =
+                tokio::fs::read_to_string("render/node_modules/gsap/dist/TextPlugin.min.js")
+                    .await
+                    .unwrap_or_default();
             (
                 [
                     (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -468,6 +504,10 @@ async fn preview(Path(id): Path<String>) -> Response {
                 html.replace(
                     "<script src=\"assets/gsap.min.js\"></script>",
                     &format!("<script>{gsap}</script>"),
+                )
+                .replace(
+                    "<script src=\"assets/TextPlugin.min.js\"></script>",
+                    &format!("<script>{text_plugin}</script>"),
                 ),
             )
                 .into_response()
@@ -494,6 +534,11 @@ async fn render(Path(id): Path<String>) -> Response {
     let response = json!({"id":id,"status":"queued"});
     tokio::spawn(async move {
         let _permit = slots().acquire_owned().await.unwrap();
+        let _ = tokio::fs::copy(
+            "render/node_modules/gsap/dist/TextPlugin.min.js",
+            directory(&id).join("assets/TextPlugin.min.js"),
+        )
+        .await;
         if let Some(c) = saved_composition(&id).await {
             if tokio::fs::write(directory(&id).join("index.html"), composition_html(&c))
                 .await
@@ -606,6 +651,50 @@ async fn demo() -> Response {
 mod tests {
     use super::*;
     #[test]
+    fn json_errors_distinguish_token_cutoff_syntax_and_schema() {
+        assert!(
+            parse_composition("{}", Some("length"))
+                .err()
+                .unwrap()
+                .contains("hết token")
+        );
+        assert!(
+            parse_composition("{\"title\":", Some("stop"))
+                .err()
+                .unwrap()
+                .contains("chưa hoàn chỉnh")
+        );
+        assert!(
+            parse_composition("{oops}", Some("stop"))
+                .err()
+                .unwrap()
+                .contains("cú pháp")
+        );
+        assert!(
+            parse_composition("{}", Some("stop"))
+                .err()
+                .unwrap()
+                .contains("cấu trúc")
+        );
+        assert!(parse_composition(include_str!("../render/demo.json"), Some("stop")).is_ok());
+    }
+    #[test]
+    fn three_argument_from_to_is_treated_as_to_instead_of_crashing() {
+        let script = format!(
+            "const window={{}};const {{gsap}}=require('./render/node_modules/gsap/dist/gsap');const object={{x:0}};\n{}\nwindow.__timelines.main.totalTime(3);if(object.x!==10)throw Error('Wrong tween');gsap.ticker.sleep();",
+            timeline_script("tl.fromTo(object,{x:10,duration:1,ease:'none'},2);", 12.0)
+        );
+        let output = std::process::Command::new("node")
+            .args(["-e", &script])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    #[test]
     fn numeric_svg_expressions_are_resolved_without_executing_code() {
         let svg =
             normalize_coordinates(r#"<line x2="100+8*14.142" y2="650-8*10"/><rect width="50%"/>"#);
@@ -659,7 +748,7 @@ mod tests {
             strict_json_schema: false,
             redact_api_key: true,
         };
-        let result = generate(&config, "Một khối gỗ được thả vào nước.")
+        let result = generate(&config, "Một khối gỗ được thả vào nước.", None)
             .await
             .unwrap();
         assert_eq!(result.duration, 12.0);
