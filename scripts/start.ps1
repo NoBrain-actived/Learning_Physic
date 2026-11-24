@@ -7,6 +7,14 @@
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'ProcessLifecycle.psm1') -Force
+if ($AppPort -eq $AiPort) { throw 'AppPort and AiPort must be different.' }
+Assert-PhysicsPortAvailable $AppPort
+Assert-PhysicsPortAvailable $AiPort
+if (-not $env:PHYSICS_JOB_MANAGED) {
+    Invoke-PhysicsManagedScript -ScriptPath $PSCommandPath -Parameters $PSBoundParameters
+    return
+}
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 Import-Module (Join-Path $PSScriptRoot 'LocalAiEnvironment.psm1') -Force
 

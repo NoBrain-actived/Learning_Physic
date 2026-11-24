@@ -1,5 +1,13 @@
 # Physics Studio Rust
 
+## Dừng và khởi động lại trên Windows
+
+Luôn khởi động bằng `scripts/start-cloud.ps1` hoặc `scripts/start.ps1`. Launcher quản lý một Windows Job Object cho mỗi phiên, bao gồm backend và các tiến trình con như Qwen, Node, Chrome, FFmpeg. Nhấn **Ctrl+C** hoặc đóng terminal sẽ kết thúc cây tiến trình do phiên đó tạo; không dừng các ứng dụng khác hoặc xóa project/video đã lưu. Chạy trực tiếp file `.exe` hay `cargo run` sẽ không có lớp quản lý này.
+
+Launcher kiểm tra cổng trước khi build. Nếu cổng đã bị chiếm, nó báo cổng và PID thay vì khởi động bản thứ hai. Để dừng một bản chạy nền cũ của đúng dự án này, chạy `powershell -ExecutionPolicy Bypass -File .\scripts\stop.ps1`, rồi mở lại launcher. Không cần kill toàn bộ `node.exe`, Chrome hoặc các AI engine trên máy.
+
+Để khởi động nhanh sau khi đã build: `scripts/start-cloud.ps1 -SkipBuild`. Kiểm thử thu hồi tiến trình: `powershell -ExecutionPolicy Bypass -File tests/process-lifecycle.ps1` hoặc chạy cùng file bằng `pwsh`.
+
 ## Thử nghiệm ảnh storyboard bằng AI local iContent
 
 `scripts/local-storyboard.py` là pilot độc lập: gọi text API trong `.env` để viết storyboard 3 cảnh, dùng FLUX.2 klein 4B sẵn trong iContent để vẽ, dùng ảnh đầu làm reference cho hai ảnh sau, rồi tạo project HyperFrames. Không tải/copy model và không thay đổi mã iContent. Chế độ thử dùng Vulkan với ngân sách 1,8 GiB, text encoder và VAE trên CPU để phù hợp GTX 1650 4 GB.
