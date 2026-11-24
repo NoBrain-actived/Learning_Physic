@@ -21,3 +21,15 @@ export function chooseProvider(status: ProviderStatus, saved: string | null): Pr
 export function analysisPayload(problem: string, provider: ProviderId): { problem: string; provider: ProviderId } {
   return { problem, provider };
 }
+
+type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+export function readProviderPreference(storage: PreferenceStorage): string | null {
+  try { return storage.getItem('physics-provider'); }
+  catch { return null; }
+}
+
+export function saveProviderPreference(storage: PreferenceStorage, provider: ProviderId): void {
+  try { storage.setItem('physics-provider', provider); }
+  catch { /* The in-memory selection remains authoritative. */ }
+}

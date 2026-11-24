@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { analysisPayload, chooseProvider, type ProviderStatus } from './provider';
+import { analysisPayload, chooseProvider, readProviderPreference, saveProviderPreference, type ProviderStatus } from './provider';
 
 const status = (api: boolean, local: boolean, defaultProvider: 'api' | 'local' | null): ProviderStatus => ({
   providers: {
@@ -36,4 +36,13 @@ test('analysisPayload includes the explicit provider', () => {
     problem: 'Một vật rơi tự do.',
     provider: 'local',
   });
+});
+
+test('provider preference storage is best-effort', () => {
+  const blocked = {
+    getItem: () => { throw new Error('blocked'); },
+    setItem: () => { throw new Error('quota'); },
+  };
+  expect(readProviderPreference(blocked)).toBeNull();
+  expect(() => saveProviderPreference(blocked, 'local')).not.toThrow();
 });

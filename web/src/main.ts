@@ -2,7 +2,7 @@ import './style.css';
 import { RequestGate, ownedRequest, type RequestToken } from './app-state';
 import { startRecording, type RecorderLike } from './recording';
 import { PhysicsRenderer } from './renderer';
-import { analysisPayload, chooseProvider, type ProviderId, type ProviderStatus } from './provider';
+import { analysisPayload, chooseProvider, readProviderPreference, saveProviderPreference, type ProviderId, type ProviderStatus } from './provider';
 import type { PhysicsResponse } from './types';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -176,7 +176,7 @@ for (const input of providerInputs) {
   input.addEventListener('change', () => {
     if (!input.checked || input.disabled) return;
     selectedProvider = input.value as ProviderId;
-    localStorage.setItem('physics-provider', selectedProvider);
+    saveProviderPreference(localStorage, selectedProvider);
     renderProviderControls();
   });
 }
@@ -243,8 +243,8 @@ requestAnimationFrame(frame);
 updateControls();
 fetch('/api/status').then((response) => response.json()).then((status: ProviderStatus) => {
   providerStatus = status;
-  selectedProvider = chooseProvider(status, localStorage.getItem('physics-provider'));
-  if (selectedProvider) localStorage.setItem('physics-provider', selectedProvider);
+  selectedProvider = chooseProvider(status, readProviderPreference(localStorage));
+  if (selectedProvider) saveProviderPreference(localStorage, selectedProvider);
   renderProviderControls();
 }).catch(() => {
   element('provider-help').textContent = 'Không đọc được trạng thái nguồn AI.';
