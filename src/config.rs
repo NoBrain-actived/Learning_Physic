@@ -1,5 +1,12 @@
 use std::path::PathBuf;
 
+pub(crate) fn uses_completion_tokens(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    ["gpt-5", "gpt-6", "o1", "o3", "o4"]
+        .iter()
+        .any(|prefix| model.starts_with(prefix))
+}
+
 #[derive(Debug, Clone)]
 pub struct AiConfig {
     pub api_key: Option<String>,

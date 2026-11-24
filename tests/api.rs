@@ -457,6 +457,40 @@ async fn oversized_injected_provider_content_is_rejected() {
 }
 
 #[tokio::test]
+async fn http_provider_supports_openai_reasoning_models_for_threejs() {
+    let captured = Arc::new(Mutex::new(Value::Null));
+    let seen = captured.clone();
+    let upstream=axum::Router::new().route("/chat/completions",axum::routing::post(move |Json(body):Json<Value>| {
+        let cutoff=body["messages"][1]["content"]=="truncate";
+        *seen.lock().unwrap()=body;
+        async move {if cutoff {Json(json!({"choices":[{"finish_reason":"length","message":{"content":""}}]}))} else {Json(json!({"choices":[{"finish_reason":"stop","message":{"content":provider_content()}}]}))}}
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let mut cfg = ai_config(Some("secret"), "gpt-6-luna");
+    cfg.base_url = format!("http://{address}");
+    HttpAiProvider::new()
+        .analyze(&cfg, "Một tàu biển chuyển động thẳng nhanh dần đều.")
+        .await
+        .unwrap();
+    let body = captured.lock().unwrap();
+    assert_eq!(body["max_completion_tokens"], 16384);
+    assert_eq!(body["reasoning_effort"], "low");
+    assert_eq!(body["response_format"]["type"], "json_object");
+    assert!(body.get("max_tokens").is_none());
+    assert!(body.get("temperature").is_none());
+    assert!(body.get("chat_template_kwargs").is_none());
+    drop(body);
+    let error = HttpAiProvider::new()
+        .analyze(&cfg, "truncate")
+        .await
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("Truncated"));
+    task.abort();
+}
+
+#[tokio::test]
 async fn http_provider_sends_the_complete_scene_contract() {
     let captured = Arc::new(Mutex::new(Value::Null));
     let seen = captured.clone();

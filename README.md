@@ -1,5 +1,11 @@
 # Physics Studio Rust
 
+## Chế độ chính: Three.js + OpenAI
+
+Trang `/` hiện mở giao diện Three.js, dùng `/api/analyze` để chuyển đề thành phân tích và đặc tả cảnh JSON; model không thực thi JavaScript tùy ý trong trình duyệt. `.env` hiện chọn OpenAI `gpt-6-luna`. Nút API dùng model trong `.env`, không cần nhập key ở giao diện. Các model OpenAI suy luận dùng `max_completion_tokens=16384`, `reasoning_effort=low`, bỏ `temperature` tùy chỉnh; cảnh bị cắt token được báo riêng thay vì cố dựng JSON thiếu.
+
+Nhánh Three.js hiện là **minh họa 2D trên XY**, không phải trình dựng 3D tùy ý. Có phát/dừng, tua, tốc độ, lưu PNG và ghi WebM bằng trình duyệt. Khởi động bằng `scripts/start-cloud.ps1 -SkipBuild` sau khi đã build. Giao diện SVG/GSAP và xuất MP4 trước đó vẫn ở `/video`; project đã lưu mở bằng `/video?video=<id>`. `/classic` là đường dẫn tương thích tới Three.js.
+
 ## Dừng và khởi động lại trên Windows
 
 Luôn khởi động bằng `scripts/start-cloud.ps1` hoặc `scripts/start.ps1`. Launcher quản lý một Windows Job Object cho mỗi phiên, bao gồm backend và các tiến trình con như Qwen, Node, Chrome, FFmpeg. Nhấn **Ctrl+C** hoặc đóng terminal sẽ kết thúc cây tiến trình do phiên đó tạo; không dừng các ứng dụng khác hoặc xóa project/video đã lưu. Chạy trực tiếp file `.exe` hay `cargo run` sẽ không có lớp quản lý này.
@@ -21,16 +27,16 @@ Kết quả nằm trong `video-jobs/local-storyboard-pilot/`: `storyboard.json`,
 
 ## Video HTML/SVG + GSAP (HyperFrames)
 
-Trang chính hiện dùng luồng video mới: nhập đề → AI phân tích và chọn loại cảnh → dựng SVG/CSS + animation GSAP → xem trước → xuất MP4 bằng HyperFrames. Không cần Blender. Bản Three.js trước đó vẫn mở tại `/classic`.
+Giao diện phụ `/video` dùng luồng: nhập đề → AI phân tích và chọn loại cảnh → dựng SVG/CSS + animation GSAP → xem trước → xuất MP4 bằng HyperFrames. Không cần Blender. Giao diện chính Three.js mở tại `/`.
 
 Yêu cầu thêm: Node.js 22+, Chrome và FFmpeg trong PATH. Launcher tự cài dependency tại `render/` (HyperFrames được ghim phiên bản). Chạy `scripts/start-cloud.ps1` để dùng API hoặc `scripts/start.ps1` để dùng đồng thời API/Local. Chỉ chạy một launcher mỗi lần.
 
-1. Mở `http://127.0.0.1:3000`.
+1. Mở `http://127.0.0.1:3000/video`.
 2. Chọn **Xem mẫu khối gỗ** để kiểm tra preview và render mà không gọi AI.
 3. Hoặc chọn nguồn AI, nhập đề rồi bấm **Tạo video bằng AI**.
 4. Phát/dừng/tua để kiểm tra hình và nội dung. Bấm **Xuất MP4**, chờ render, rồi **Tải MP4**.
 
-Video hiện là 1280×720, 30fps, không có âm thanh. Mỗi project lưu HTML, JSON và MP4 tại `video-jobs/<id>/`; lỗi render có `render.log` và `render-live.log`. Nút xuất lại tái sử dụng project, không gọi AI lại. Sau khi server khởi động lại, mở URL `/?video=<id>` để khôi phục project từ JSON đã lưu và tạo lại HTML bằng runtime hiện tại. Job đã khôi phục dùng nhãn nguồn 'Project đã lưu' vì metadata provider cũ chưa được lưu bền vững. File cũ cần dọn thủ công khi không dùng.
+Video hiện là 1280×720, 30fps, không có âm thanh. Mỗi project lưu HTML, JSON và MP4 tại `video-jobs/<id>/`; lỗi render có `render.log` và `render-live.log`. Nút xuất lại tái sử dụng project, không gọi AI lại. Sau khi server khởi động lại, mở URL `/video?video=<id>` để khôi phục project từ JSON đã lưu và tạo lại HTML bằng runtime hiện tại. Job đã khôi phục dùng nhãn nguồn 'Project đã lưu' vì metadata provider cũ chưa được lưu bền vững. File cũ cần dọn thủ công khi không dùng.
 
 Preview chạy trong iframe sandbox, các kết nối mạng của composition bị chặn bằng CSP; GSAP dùng bản cục bộ. Render được xếp hàng một tác vụ mỗi lần, giới hạn 10 phút. Đây là bản chạy local để kiểm chứng; trước khi public thành dịch vụ nhiều người cần bổ sung đăng nhập, quota, lưu job bền vững và worker/container cô lập. Chất lượng khoa học của output AI vẫn cần giáo viên xem lại. Vòng AI tự xem ảnh và sửa cảnh chưa được tự động hóa ở bản này.
 

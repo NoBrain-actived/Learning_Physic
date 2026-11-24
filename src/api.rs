@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::{
-    config::{AiConfig, AppConfig},
+    config::{AiConfig, AppConfig, uses_completion_tokens},
     scene::{ValidatedResponse, validate_response},
 };
 
@@ -45,6 +45,7 @@ CHỈ VẼ HÌNH 2D
 - Xác định trước loại hình: hình học, đồ thị, chuyển động, lực, quỹ đạo hoặc sơ đồ đại số. Ghi kế hoạch cụ thể vào analysis.visualPlan trước khi tạo entities.
 
 QUY TẮC MINH HỌA
+- Canvas Three.js có nền tối #07131F. Dùng chữ sáng #DBEAF2 hoặc màu tương phản rõ; không dùng #222222/#000000 cho nhãn.
 - Chuyển động phải phục vụ việc giảng giải; tránh chuyển động trang trí hoặc làm sai quan hệ của đề.
 - Điểm dùng sphere nhỏ; đoạn thẳng và trục dùng line; đa giác, đường cong xấp xỉ và quỹ đạo dùng polyline; nhãn dùng text. Hạn chế box cho vật nhìn ngang; không dùng cylinder.
 - Vector dùng một line chính và hai line ngắn làm đầu mũi tên. Hình tròn có thể xấp xỉ bằng polyline khép kín.
@@ -75,6 +76,7 @@ pub enum ProviderError {
     Timeout,
     Request(String),
     ResponseTooLarge,
+    Truncated,
 }
 
 #[async_trait]
@@ -117,15 +119,21 @@ impl AiProvider for HttpAiProvider {
             .as_deref()
             .ok_or_else(|| ProviderError::Request("missing API key".to_owned()))?;
         let url = format!("{}/chat/completions", config.base_url.trim_end_matches('/'));
+        let reasoning_model = uses_completion_tokens(&config.model);
         let mut request_body = json!({
             "model": config.model,
-            "temperature": 0.2,
             "messages": [
                 {"role": "system", "content": SCENE_INSTRUCTIONS},
                 {"role": "user", "content": problem}
             ]
         });
-        if config.strict_json_schema {
+        if reasoning_model {
+            request_body["max_completion_tokens"] = json!(16384);
+            request_body["reasoning_effort"] = json!("low");
+        } else {
+            request_body["temperature"] = json!(0.2);
+        }
+        if config.strict_json_schema && !reasoning_model {
             request_body["response_format"] = json!({
                 "type": "json_schema",
                 "json_schema": {"name": "physics_scene", "strict": true, "schema": scene_response_schema()}
@@ -174,6 +182,13 @@ impl AiProvider for HttpAiProvider {
         }
         let payload: Value = serde_json::from_slice(&bytes)
             .map_err(|_| ProviderError::Request("invalid provider JSON".to_owned()))?;
+        if payload
+            .pointer("/choices/0/finish_reason")
+            .and_then(Value::as_str)
+            == Some("length")
+        {
+            return Err(ProviderError::Truncated);
+        }
         let content = payload
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
@@ -297,11 +312,9 @@ pub fn app_router(state: AppState) -> Router {
         .route("/api/demo", get(demo))
         .route("/api/analyze", post(analyze))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
-        .route_service(
-            "/",
-            ServeFile::new(if video.exists() { video } else { index.clone() }),
-        )
+        .route_service("/", ServeFile::new(index.clone()))
         .route_service("/classic", ServeFile::new(index))
+        .route_service("/video", ServeFile::new(video))
         .nest_service("/assets", ServeDir::new(assets))
         .with_state(state)
 }
@@ -368,6 +381,12 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
             return error(
                 StatusCode::GATEWAY_TIMEOUT,
                 "API AI chưa phản hồi trong thời gian cho phép.",
+            );
+        }
+        Err(ProviderError::Truncated) => {
+            return error(
+                StatusCode::BAD_GATEWAY,
+                "AI đã hết ngân sách token trước khi trả đủ cảnh Three.js. Cảnh chưa được dựng; hãy rút gọn yêu cầu hoặc dùng model phù hợp hơn.",
             );
         }
         Err(ProviderError::Request(_)) | Err(ProviderError::ResponseTooLarge) => {

@@ -1,3 +1,4 @@
+use crate::config::uses_completion_tokens;
 use crate::{api::AppState, config::AiConfig};
 use axum::{
     Json, Router,
@@ -232,12 +233,6 @@ async fn save_generation_info(id: Option<&str>, mode: &str, calls: u8) {
         )
         .await;
     }
-}
-fn uses_completion_tokens(model: &str) -> bool {
-    let model = model.to_ascii_lowercase();
-    ["gpt-5", "gpt-6", "o1", "o3", "o4"]
-        .iter()
-        .any(|prefix| model.starts_with(prefix))
 }
 fn generation_token_budgets(config: &AiConfig) -> (u32, u32) {
     if uses_completion_tokens(&config.model) {

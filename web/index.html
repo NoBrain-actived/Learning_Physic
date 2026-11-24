@@ -10,13 +10,14 @@
   <body>
     <header class="lab-bar">
       <a class="brand" href="/" aria-label="Physics Studio trang chủ"><span class="brand-mark">φ</span><span>Physics Studio</span><small>Rust / Three.js</small></a>
+      <a href="/video">Mở video SVG/GSAP</a>
       <div class="connection"><span id="connection-dot"></span><span id="connection-label">Đang kiểm tra máy chủ…</span></div>
     </header>
     <main class="workbench">
       <section class="composer" aria-labelledby="composer-title">
         <div class="section-heading"><span>Đề bài</span><strong id="char-count">0 / 6000</strong></div>
-        <h1 id="composer-title">Từ đề bài đến hình minh họa.</h1>
-        <p>Nhập một bài toán hoặc vật lí. AI lập đặc tả 2D; Three.js dựng hình trên mặt phẳng XY.</p>
+        <h1 id="composer-title">Từ đề bài đến chuyển động.</h1>
+        <p>Nhập đề giáo viên gửi. AI phân tích và lập cảnh; Three.js phát minh họa 2D, hỗ trợ tua và ghi video.</p>
         <form id="problem-form">
           <fieldset class="provider-picker" id="provider-picker">
             <legend>Nguồn phân tích</legend>
@@ -59,7 +60,7 @@
       </section>
 
       <section class="notebook" aria-labelledby="analysis-title">
-        <div class="notebook-head"><div><span>Kết quả kiểm chứng</span><h2 id="analysis-title">Chưa có phân tích</h2></div><button id="copy-prompt" type="button" disabled>Sao chép prompt</button></div>
+        <div class="notebook-head"><div><span>Phân tích bài toán</span><h2 id="analysis-title">Chưa có phân tích</h2></div><button id="copy-prompt" type="button" disabled>Sao chép prompt</button></div>
         <p id="analysis-summary">Mở cảnh mẫu hoặc gửi một đề bài để xem dữ kiện, phương trình và kết luận.</p>
         <div class="analysis-grid">
           <article><h3>Dữ kiện</h3><ul id="givens"></ul></article>

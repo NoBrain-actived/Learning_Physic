@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { orthographicFrame, worldUnitsForPixels } from './camera';
 import { positionAt } from './physics';
+import { readableLabelColor } from './labels';
 import type { Entity, PhysicsResponse, SceneData, Vector3Data } from './types';
 
 export class PhysicsRenderer {
@@ -129,7 +130,7 @@ export class PhysicsRenderer {
     context.fillStyle = '#07131FCC';
     context.roundRect(8, 8, 752, 112, 28);
     context.fill();
-    context.fillStyle = color;
+    context.fillStyle = readableLabelColor(color);
     context.fillText(text, 34, 79, 700);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;

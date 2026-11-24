@@ -35,6 +35,11 @@ async fn production_bundle_is_served_but_environment_files_are_not() {
     )
     .unwrap();
     fs::write(temp.path().join("assets/app.js"), "console.log('ok')").unwrap();
+    fs::write(
+        temp.path().join("video.html"),
+        "<title>SVG video archive</title>",
+    )
+    .unwrap();
     let app = app_router(state(temp.path()));
     let response = app
         .clone()
@@ -66,6 +71,15 @@ async fn production_bundle_is_served_but_environment_files_are_not() {
         .await
         .unwrap();
     assert_eq!(icon_response.status(), StatusCode::NO_CONTENT);
+
+    let archive_response = app
+        .clone()
+        .oneshot(Request::get("/video").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(archive_response.status(), StatusCode::OK);
+    let archive_html = to_bytes(archive_response.into_body(), 10000).await.unwrap();
+    assert!(String::from_utf8_lossy(&archive_html).contains("SVG video archive"));
 
     let secret_response = app
         .oneshot(Request::get("/.env").body(Body::empty()).unwrap())
