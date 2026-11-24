@@ -53,6 +53,18 @@ async fn video_route_rejects_unknown_and_unconfigured_provider() {
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 }
+
+#[test]
+fn unsupported_animation_identifies_the_tag_and_supported_alternative() {
+    let mut c: Composition = serde_json::from_str(include_str!("../render/demo.json")).unwrap();
+    c.svg =
+        "<svg><circle><animate attributeName='cx' values='0;10' dur='2s'/></circle></svg>".into();
+    let error = c.validate().unwrap_err();
+    assert!(error.contains("<animate"), "{error}");
+    assert!(error.contains("GSAP"), "{error}");
+    c.svg = "<svg><defs><linearGradient id='water'/></defs><rect fill='url(#water)'/></svg>".into();
+    assert!(c.validate().is_ok());
+}
 #[tokio::test]
 async fn unknown_project_cannot_read_arbitrary_file() {
     let response = app_router(state())

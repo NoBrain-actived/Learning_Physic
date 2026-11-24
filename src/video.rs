@@ -78,7 +78,7 @@ impl Composition {
             return Err("Đặc tả video thiếu SVG hoặc animation hợp lệ.".into());
         }
         let markup = self.svg.to_ascii_lowercase();
-        if [
+        if let Some(component) = [
             "<script",
             "<iframe",
             "<object",
@@ -93,11 +93,16 @@ impl Composition {
             "href =",
         ]
         .iter()
-        .any(|x| markup.contains(x))
-            || self.animation.to_ascii_lowercase().contains("</script")
+        .find(|x| markup.contains(**x))
+        {
+            return Err(format!(
+                "Video chứa thành phần không được hỗ trợ: {component}. Dùng hình SVG tĩnh và điều khiển chuyển động bằng GSAP trong animation; không dùng thẻ animation SVG hoặc tài nguyên ngoài."
+            ));
+        }
+        if self.animation.to_ascii_lowercase().contains("</script")
             || self.css.to_ascii_lowercase().contains("</style")
         {
-            return Err("Video chứa thành phần không được hỗ trợ.".into());
+            return Err("Mã video chứa thẻ đóng script/style không hợp lệ.".into());
         }
         Ok(())
     }

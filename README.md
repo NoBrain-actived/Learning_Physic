@@ -36,6 +36,8 @@ Preview chạy trong iframe sandbox, các kết nối mạng của composition b
 
 Prompt video ở `src/video-prompt.txt`. AI hiện trả JSON gồm `title`, `summary`, `duration`, `storyboard`, `warnings`, `svg`, `css`, `animation`. Host đăng ký timeline HyperFrames; model chỉ viết các tween vào `tl` và không cần sinh code quản lý render.
 
+`render/cargo-ship.json` là mẫu tàu chở hàng được dựng và kiểm tra trực tiếp, không phải kết quả của lần sinh AI mới. Mẫu dùng mặt biển phẳng, tàu có container/cabin và chuyển động theo `s = 5τ + 0,025τ²`: tại 50 s đi 312,5 m, tại 100 s đi 750 m. Prompt yêu cầu cảnh vật/chuyển động làm nội dung chính, đồ thị chỉ bổ trợ. SVG SMIL (`animate`, `animateMotion`, `animateTransform`, `set`) bị từ chối vì không tua đồng bộ với GSAP; mọi chuyển động dùng timeline `tl`. Đây là hướng dẫn cho model, chưa phải bộ kiểm tra tự động đảm bảo mọi cảnh AI đều đúng.
+
 Ứng dụng web tiếng Việt biến đề toán và vật lí thành phân tích có thể kiểm chứng và hình minh họa 2D chạy bằng Three.js. Rust/Axum giữ API key ở máy chủ, gọi endpoint tương thích OpenAI, kiểm tra JSON rồi mới chuyển cảnh tới trình duyệt.
 
 Blender và Spline không bắt buộc. Cảnh mẫu hoạt động ngay cả khi chưa có API key.
