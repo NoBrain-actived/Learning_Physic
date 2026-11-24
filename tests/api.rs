@@ -158,6 +158,8 @@ async fn status_and_demo_work_without_ai_configuration() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value["source"], "demo");
     assert!(value["scene"]["entities"].as_array().unwrap().len() >= 2);
+    assert_eq!(value["scene"]["bounds"]["zMin"], -1.0);
+    assert_eq!(value["scene"]["bounds"]["zMax"], 1.0);
 }
 
 #[tokio::test]
@@ -290,6 +292,68 @@ async fn valid_provider_json_is_validated_and_returned() {
     assert_eq!(value["source"], "ai");
     assert_eq!(value["providerModel"], "provider-model");
     assert_eq!(value["scene"]["entities"][0]["id"], "bob");
+}
+
+#[tokio::test]
+async fn generic_provider_scene_is_canonicalized_to_the_xy_plane() {
+    let mut content: Value = serde_json::from_str(&provider_content()).unwrap();
+    content["scene"]["bounds"]["zMin"] = json!(-8);
+    content["scene"]["bounds"]["zMax"] = json!(12);
+    content["scene"]["entities"][0]["position"]["z"] = json!(7);
+    content["scene"]["entities"][0]["motion"]["amplitude"]["z"] = json!(3);
+    content["scene"]["entities"].as_array_mut().unwrap().extend([
+        json!({
+            "id": "vector", "label": "v", "shape": "line", "color": "#FF826E", "size": 0.1,
+            "position": {"x": 0, "y": 0, "z": 5}, "points": [{"x": 0, "y": 0, "z": 4}, {"x": 2, "y": 1, "z": 6}],
+            "motion": {"kind": "ballistic", "velocity": {"x": 1, "y": 2, "z": 9}, "acceleration": {"x": 0, "y": -10, "z": -4}, "stopAtGround": false}, "trail": false
+        }),
+        json!({
+            "id": "key", "label": "A", "shape": "sphere", "color": "#52D6D3", "size": 0.2,
+            "position": {"x": 0, "y": 0, "z": -7}, "motion": {"kind": "keyframes", "frames": [
+                {"t": 0, "x": 0, "y": 0, "z": 2}, {"t": 1, "x": 1, "y": 1, "z": 8}
+            ]}, "trail": false
+        }),
+    ]);
+    let provider = Arc::new(StubProvider {
+        result: Ok(ProviderResponse {
+            model: "generic-model".to_owned(),
+            content: content.to_string(),
+        }),
+    });
+    let (status, body) = send_with_state_and_provider(
+        AppState::new(config(Some("secret"), false)),
+        provider,
+        "api",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let value: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value["scene"]["bounds"]["zMin"].as_f64(), Some(-1.0));
+    assert_eq!(value["scene"]["bounds"]["zMax"].as_f64(), Some(1.0));
+    assert_eq!(
+        value["scene"]["entities"][0]["position"]["z"].as_f64(),
+        Some(0.0)
+    );
+    assert_eq!(
+        value["scene"]["entities"][0]["motion"]["amplitude"]["z"].as_f64(),
+        Some(0.0)
+    );
+    assert_eq!(
+        value["scene"]["entities"][1]["points"][1]["z"].as_f64(),
+        Some(0.0)
+    );
+    assert_eq!(
+        value["scene"]["entities"][1]["motion"]["velocity"]["z"].as_f64(),
+        Some(0.0)
+    );
+    assert_eq!(
+        value["scene"]["entities"][1]["motion"]["acceleration"]["z"].as_f64(),
+        Some(0.0)
+    );
+    assert_eq!(
+        value["scene"]["entities"][2]["motion"]["frames"][1]["z"].as_f64(),
+        Some(0.0)
+    );
 }
 
 #[tokio::test]
@@ -442,6 +506,29 @@ async fn http_provider_sends_the_complete_scene_contract() {
         schema["properties"]["scene"]["anyOf"][1]["properties"]["entities"]["items"]["oneOf"]
             .as_array()
             .expect("shape-specific entity variants");
+    assert_eq!(
+        schema["properties"]["scene"]["anyOf"][1]["properties"]["bounds"]["properties"]["zMin"]["const"],
+        -1
+    );
+    assert_eq!(
+        schema["properties"]["scene"]["anyOf"][1]["properties"]["bounds"]["properties"]["zMax"]["const"],
+        1
+    );
+    assert!(
+        variants
+            .iter()
+            .all(|item| item["properties"]["shape"]["const"] != "cylinder")
+    );
+    assert!(
+        variants
+            .iter()
+            .all(|item| item["properties"]["position"]["properties"]["z"]["const"] == 0)
+    );
+    assert!(variants.iter().all(|item| {
+        item["properties"]["motion"]["oneOf"][3]["properties"]["frames"]["items"]["properties"]["z"]
+            ["const"]
+            == 0
+    }));
     for shape in ["line", "polyline"] {
         let variant = variants
             .iter()
@@ -454,7 +541,7 @@ async fn http_provider_sends_the_complete_scene_contract() {
                 .contains(&json!("points"))
         );
     }
-    for shape in ["box", "cylinder"] {
+    for shape in ["box"] {
         let variant = variants
             .iter()
             .find(|item| item["properties"]["shape"]["const"] == shape)
@@ -473,12 +560,17 @@ async fn http_provider_sends_the_complete_scene_contract() {
         "entities",
         "ballistic",
         "Tiếng Việt",
+        "CHỈ VẼ HÌNH 2D",
+        "Mọi tọa độ z phải bằng 0",
+        "ưu tiên hình tĩnh",
+        "bài toán và bài vật lí",
     ] {
         assert!(
             prompt.contains(required),
             "missing {required} in system prompt"
         );
     }
+    assert!(!prompt.contains("Nếu không phải vật lí"));
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 # Physics Studio Rust
 
-Ứng dụng web tiếng Việt biến đề vật lí thành phân tích có thể kiểm chứng và cảnh 3D chạy bằng Three.js. Rust/Axum giữ API key ở máy chủ, gọi endpoint tương thích OpenAI, kiểm tra JSON rồi mới chuyển cảnh tới trình duyệt.
+Ứng dụng web tiếng Việt biến đề toán và vật lí thành phân tích có thể kiểm chứng và hình minh họa 2D chạy bằng Three.js. Rust/Axum giữ API key ở máy chủ, gọi endpoint tương thích OpenAI, kiểm tra JSON rồi mới chuyển cảnh tới trình duyệt.
 
 Blender và Spline không bắt buộc. Cảnh mẫu hoạt động ngay cả khi chưa có API key.
 
@@ -85,7 +85,7 @@ Rust kiểm tra contract JSON, giới hạn cảnh, quỹ đạo, API, redaction
 
 ## Khả năng hiện tại
 
-- Primitive 3D: sphere, box, cylinder, line, polyline và text.
+- Primitive 2D: point/circle, rectangle, line, polyline và text trên mặt phẳng XY.
 - Motion: static, ballistic, harmonic và keyframes.
 - Play, pause, tua, tốc độ 0.5×–2×.
 - Xuất PNG và ghi WebM trong trình duyệt.

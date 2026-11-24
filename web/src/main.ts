@@ -109,8 +109,8 @@ function showResult(response: PhysicsResponse): void {
   renderer.load(response);
   setPlaying(Boolean(response.scene));
   element('scene-title').textContent = response.title;
-  element('scene-caption').textContent = response.scene?.caption || 'Không có cảnh động cho kết quả này.';
-  element('scene-source').textContent = response.source === 'demo' ? 'CẢNH MẪU · KHÔNG TỐN API' : `CẢNH MỚI · ${response.providerModel || 'AI'}`;
+  element('scene-caption').textContent = response.scene ? response.scene.caption || 'Hình minh họa trên mặt phẳng XY.' : 'Kết quả này không có hình minh họa.';
+  element('scene-source').textContent = !response.scene ? 'PHÂN TÍCH · KHÔNG CÓ HÌNH' : response.source === 'demo' ? 'HÌNH 2D MẪU · KHÔNG TỐN API' : `HÌNH 2D · ${response.providerModel || 'AI'}`;
   element('analysis-title').textContent = response.title;
   element('analysis-summary').textContent = response.summary;
   list('givens', response.analysis.givens);

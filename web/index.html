@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#07131F">
-    <meta name="description" content="Biến đề vật lí thành cảnh 3D có thể kiểm chứng.">
+    <meta name="description" content="Biến đề toán và vật lí thành hình minh họa 2D có thể kiểm chứng.">
     <title>Physics Studio Rust</title>
   </head>
   <body>
@@ -15,8 +15,8 @@
     <main class="workbench">
       <section class="composer" aria-labelledby="composer-title">
         <div class="section-heading"><span>Đề bài</span><strong id="char-count">0 / 6000</strong></div>
-        <h1 id="composer-title">Từ dữ kiện đến chuyển động.</h1>
-        <p>Nhập một bài vật lí. AI chỉ tạo đặc tả; Three.js mới là nơi dựng và chạy cảnh.</p>
+        <h1 id="composer-title">Từ đề bài đến hình minh họa.</h1>
+        <p>Nhập một bài toán hoặc vật lí. AI lập đặc tả 2D; Three.js dựng hình trên mặt phẳng XY.</p>
         <form id="problem-form">
           <fieldset class="provider-picker" id="provider-picker">
             <legend>Nguồn phân tích</legend>
@@ -33,7 +33,7 @@
             <p id="provider-help">Đang kiểm tra các nguồn AI…</p>
           </fieldset>
           <label for="problem">Nội dung cần minh họa</label>
-          <textarea id="problem" maxlength="6000" required placeholder="Ví dụ: Thả đồng thời hai quả cầu từ độ cao 20 m trong chân không, g = 10 m/s². So sánh thời gian rơi."></textarea>
+          <textarea id="problem" maxlength="6000" required placeholder="Ví dụ: Cho tam giác ABC vuông tại A, đường cao AH. Hãy minh họa các điểm, cạnh và góc vuông."></textarea>
           <div class="composer-actions">
             <button class="primary" id="generate" type="submit">Phân tích và dựng cảnh</button>
             <button class="secondary" id="demo" type="button">Mở cảnh mẫu</button>
@@ -45,10 +45,10 @@
 
       <section class="viewport" aria-labelledby="scene-title">
         <div class="viewport-top">
-          <div><span class="live-pip"></span><small id="scene-source">CẢNH 3D TRỰC TIẾP</small><h2 id="scene-title">Đang khởi động bàn thí nghiệm…</h2></div>
+          <div><span class="live-pip"></span><small id="scene-source">HÌNH 2D TRỰC TIẾP</small><h2 id="scene-title">Đang khởi động bàn minh họa…</h2></div>
           <div class="viewport-actions"><button id="save-image" type="button" disabled>Lưu PNG</button><button id="record-video" type="button" disabled>Ghi WebM</button></div>
         </div>
-        <div class="canvas-wrap"><canvas id="simulation" aria-label="Cảnh minh họa vật lí ba chiều"></canvas><span id="scene-caption" class="scene-caption">Tọa độ SI · trục y hướng lên</span><span class="axis-mark">Y ↑<br> X →</span></div>
+        <div class="canvas-wrap"><canvas id="simulation" aria-label="Hình minh họa toán và vật lí hai chiều"></canvas><span id="scene-caption" class="scene-caption">Mặt phẳng XY · trục y hướng lên</span><span class="axis-mark">Y ↑<br> X →</span></div>
         <div class="transport">
           <button id="play" class="play" type="button" disabled aria-label="Phát mô phỏng">▶</button>
           <button id="reset" type="button" disabled aria-label="Chạy lại">↺</button>

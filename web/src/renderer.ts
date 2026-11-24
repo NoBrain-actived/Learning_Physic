@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { orthographicFrame, worldUnitsForPixels } from './camera';
 import { positionAt } from './physics';
 import type { Entity, PhysicsResponse, SceneData, Vector3Data } from './types';
 
@@ -6,7 +7,7 @@ export class PhysicsRenderer {
   readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly world = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(32, 1, 0.01, 2000);
+  private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 200);
   private readonly sceneRoot = new THREE.Group();
   private readonly meshes = new Map<string, THREE.Object3D>();
   private scene: SceneData | null = null;
@@ -16,18 +17,8 @@ export class PhysicsRenderer {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.world.background = new THREE.Color('#07131F');
-    this.world.fog = new THREE.FogExp2('#07131F', 0.008);
-    this.world.add(new THREE.HemisphereLight('#DDF7FF', '#07131F', 2.2));
-    const key = new THREE.DirectionalLight('#FFFFFF', 4.2);
-    key.position.set(6, 12, 8);
-    key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
-    this.world.add(key, this.sceneRoot);
+    this.world.add(this.sceneRoot);
     this.resize();
   }
 
@@ -45,6 +36,7 @@ export class PhysicsRenderer {
       this.sceneRoot.add(object);
       if (entity.trail && entity.motion.kind !== 'static') this.addTrail(entity, this.scene);
     }
+    this.scaleLabels();
     void this.renderer.compileAsync(this.world, this.camera);
   }
 
@@ -61,8 +53,7 @@ export class PhysicsRenderer {
     const width = Math.max(1, this.canvas.clientWidth);
     const height = Math.max(1, this.canvas.clientHeight);
     this.renderer.setSize(width, height, false);
-    this.camera.aspect = width / height;
-    this.camera.updateProjectionMatrix();
+    if (this.scene) this.frameCamera(this.scene);
   }
 
   dispose(): void {
@@ -77,54 +68,53 @@ export class PhysicsRenderer {
         const mesh = object as THREE.Mesh;
         mesh.geometry?.dispose();
         const materials = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
-        materials.forEach((material) => material.dispose());
+        materials.forEach((material) => {
+          if (object instanceof THREE.Sprite) object.material.map?.dispose();
+          material.dispose();
+        });
       });
       this.sceneRoot.remove(child);
     }
   }
 
   private frameCamera(scene: SceneData): void {
-    const zMin = scene.bounds.zMin ?? -5;
-    const zMax = scene.bounds.zMax ?? 5;
-    const center = new THREE.Vector3((scene.bounds.xMin + scene.bounds.xMax) / 2, (scene.bounds.yMin + scene.bounds.yMax) / 2, (zMin + zMax) / 2);
-    const span = Math.max(scene.bounds.xMax - scene.bounds.xMin, scene.bounds.yMax - scene.bounds.yMin, zMax - zMin);
-    this.camera.position.set(center.x + span * 0.72, center.y + span * 0.35, center.z + span * 1.65);
-    this.camera.lookAt(center);
-    this.camera.near = Math.max(0.01, span / 1000);
-    this.camera.far = Math.max(100, span * 10);
+    const aspect = Math.max(this.canvas.clientWidth, 1) / Math.max(this.canvas.clientHeight, 1);
+    const frame = orthographicFrame(scene.bounds, aspect);
+    this.camera.left = -frame.width / 2;
+    this.camera.right = frame.width / 2;
+    this.camera.top = frame.height / 2;
+    this.camera.bottom = -frame.height / 2;
+    this.camera.position.set(frame.centerX, frame.centerY, 100);
+    this.camera.lookAt(frame.centerX, frame.centerY, 0);
     this.camera.updateProjectionMatrix();
+    this.scaleLabels();
   }
 
   private addGround(scene: SceneData): void {
     if (scene.groundY === null) return;
-    const width = scene.bounds.xMax - scene.bounds.xMin;
-    const depth = (scene.bounds.zMax ?? 5) - (scene.bounds.zMin ?? -5);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), new THREE.MeshStandardMaterial({ color: '#0E2233', roughness: 0.82, metalness: 0.05 }));
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set((scene.bounds.xMin + scene.bounds.xMax) / 2, scene.groundY, 0);
-    ground.receiveShadow = true;
-    this.sceneRoot.add(ground);
-    const grid = new THREE.GridHelper(Math.max(width, depth), 12, '#52D6D3', '#17384D');
-    grid.position.y = scene.groundY + 0.006;
-    (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = 0.42;
-    this.sceneRoot.add(grid);
+    const geometry = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(scene.bounds.xMin, scene.groundY, -0.1),
+      new THREE.Vector3(scene.bounds.xMax, scene.groundY, -0.1),
+    ]);
+    this.sceneRoot.add(new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: '#31536A' })));
   }
 
   private createEntity(entity: Entity): THREE.Object3D {
-    const material = new THREE.MeshPhysicalMaterial({ color: entity.color, roughness: 0.32, metalness: 0.08, clearcoat: 0.55, clearcoatRoughness: 0.28 });
+    const material = new THREE.MeshBasicMaterial({ color: entity.color });
     let object: THREE.Object3D;
-    if (entity.shape === 'sphere') object = new THREE.Mesh(new THREE.SphereGeometry(entity.size, 48, 32), material);
-    else if (entity.shape === 'box') object = new THREE.Mesh(new THREE.BoxGeometry(entity.size, entity.height ?? entity.size, entity.size), material);
-    else if (entity.shape === 'cylinder') object = new THREE.Mesh(new THREE.CylinderGeometry(entity.size, entity.size, entity.height ?? entity.size * 2, 48), material);
+    if (entity.shape === 'sphere') object = new THREE.Mesh(new THREE.CircleGeometry(entity.size, 48), material);
+    else if (entity.shape === 'box') object = new THREE.Mesh(new THREE.PlaneGeometry(entity.size, entity.height ?? entity.size), material);
+    else if (entity.shape === 'cylinder') {
+      object = new THREE.Mesh(new THREE.CircleGeometry(entity.size, 48), material);
+      object.scale.y = (entity.height ?? entity.size * 2) / (entity.size * 2);
+    }
     else if (entity.shape === 'line' || entity.shape === 'polyline') {
       const geometry = new THREE.BufferGeometry().setFromPoints((entity.points ?? []).map(toVector));
-      object = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: entity.color }));
+      object = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: entity.color, depthTest: false }));
     } else object = this.createTextSprite(entity.label || entity.id, entity.color);
-    object.traverse((child) => { child.castShadow = true; child.receiveShadow = true; });
     if (entity.shape !== 'text' && entity.label) {
       const label = this.createTextSprite(entity.label, entity.color);
-      label.position.set(entity.size * 1.2, entity.size * 1.7, 0);
+      label.position.set(entity.size * 1.2, entity.size * 1.7, 0.2);
       object.add(label);
     }
     return object;
@@ -144,9 +134,16 @@ export class PhysicsRenderer {
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false }));
-    sprite.scale.set(3.6, 0.6, 1);
+    sprite.userData.diagramLabel = true;
     sprite.renderOrder = 10;
     return sprite;
+  }
+
+  private scaleLabels(): void {
+    const height = worldUnitsForPixels(this.camera.top - this.camera.bottom, this.canvas.clientHeight, 48);
+    this.sceneRoot.traverse((object) => {
+      if (object.userData.diagramLabel) object.scale.set(height * 6, height, 1);
+    });
   }
 
   private addTrail(entity: Entity, scene: SceneData): void {
