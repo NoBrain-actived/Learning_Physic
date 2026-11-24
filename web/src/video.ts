@@ -26,8 +26,9 @@ function show(current:Job) {
 }
 async function preview(current:Job, version:number) {
   const response=await fetch(`/api/videos/${current.id}/preview`);if(!response.ok)throw new Error('Không tải được bản xem trước.');const html=await response.text();if(version!==revision)return;
-  const bridge=`<script>addEventListener('message',e=>{if(e.source!==parent||e.data?.type!=='physics-time')return;const t=Number(e.data.time);if(Number.isFinite(t))window.__timelines?.main?.totalTime(t,false);});parent.postMessage({type:'physics-ready',valid:typeof window.__timelines?.main?.totalTime==='function'},'*');<\/script>`;
-  frame.srcdoc=html.replace('</body>',bridge+'</body>');frame.hidden=false;el('preview-empty').hidden=true;time=0;playing=false;
+  const bridge=`<script>addEventListener('message',e=>{if(e.source!==parent||e.data?.type!=='physics-time')return;const t=Number(e.data.time);if(Number.isFinite(t))window.__timelines?.main?.totalTime(t,false);});parent.postMessage({type:'physics-ready',valid:typeof window.__timelines?.main?.totalTime==='function',reason:window.__physicsError||'Không đăng ký được timeline'},'*');<\/script>`;
+  const diagnostics=`<script>addEventListener('error',e=>{window.__physicsError=e.message||'Lỗi tải script';});<\/script>`;
+  frame.srcdoc=html.replace('<style>',diagnostics+'<style>').replace('</body>',bridge+'</body>');frame.hidden=false;el('preview-empty').hidden=true;time=0;playing=false;
 }
 async function poll(version:number) {
   if(version!==revision||!job)return;
@@ -57,7 +58,7 @@ fetch('/api/status').then(async response=>{if(!response.ok)throw new Error();con
 controls();requestAnimationFrame(tick);
 window.addEventListener('message',event=>{
   if(event.source!==frame.contentWindow || event.data?.type!=='physics-ready')return;
-  if(!event.data.valid){if(job)job.status='preview_failed';message('Animation AI tạo không chạy được. Hãy tạo lại video.');controls();}
+  if(!event.data.valid){if(job)job.status='preview_failed';message(`Animation không chạy: ${String(event.data.reason||'Lỗi timeline').slice(0,240)}.`);controls();}
 });
 const requestedVideo=new URLSearchParams(location.search).get('video');
 if(requestedVideo && /^\d+-\d+$/.test(requestedVideo)) {

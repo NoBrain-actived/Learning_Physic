@@ -34,7 +34,9 @@ TỔ CHỨC NHÓM SVG/GSAP:
 - Host cung cấp GSAP và biến const tl=gsap.timeline({paused:true}). Chỉ thêm tween vào tl bằng mốc thời gian tuyệt đối. Không tự tạo hoặc đăng ký timeline, không gọi play(), không thêm script HTML. Dùng fromTo với giá trị đầu/cuối rõ ràng để tua lùi chính xác.
 - Không có network, thư viện ngoài, hình ảnh ngoài, font ngoài, iframe, foreignObject, use, script tag, href. Không dùng fetch, timers, requestAnimationFrame, Math.random, Date, callback để làm đồng hồ. Không tạo HTML động. SVG id duy nhất, selector trỏ đến phần tử có thật. Dùng Arial/sans-serif hỗ trợ tiếng Việt.
 - SVG dùng y hướng xuống. Transform GSAP trong đơn vị SVG, không đặt CSS transform trên phần tử GSAP điều khiển. Mọi dịch chuyển dựa trên tọa độ gốc của phần tử; hãy tính trước vị trí ở đầu và cuối.
+- Mọi thuộc tính số SVG phải là số đã tính xong: viết x2="213.136", không viết x2="100+8*14.142". Không đặt biểu thức toán vào path, points, transform hoặc thuộc tính tọa độ.
 - GSAP có thể điều khiển x,y,rotation,scale,opacity và attr cho SVG (ví dụ attr:{y:350,height:180}). Không thêm plugin như DrawSVG, MorphSVG. Vẽ đường dần bằng strokeDasharray/strokeDashoffset nếu cần.
+- Không dùng thuộc tính text vì TextPlugin chưa cài. Chuẩn bị trước nhiều nhãn SVG, rồi đổi opacity theo timeline để hiển thị giá trị theo thời gian.
 - Không tween visibility/display; dùng opacity trên nhóm con. Không để toàn bộ cảnh là một hình tĩnh.
 
 CHẤT LƯỢNG GIẢNG DẠY:

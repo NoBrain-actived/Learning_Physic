@@ -247,6 +247,14 @@ async fn generate(config: &AiConfig, problem: &str) -> Result<Composition, Strin
 fn directory(id: &str) -> std::path::PathBuf {
     std::path::PathBuf::from("video-jobs").join(id)
 }
+fn timeline_script(animation: &str, duration: f64) -> String {
+    let declaration = regex::Regex::new(r"\b(?:const|let|var)\s+tl\s*=\s*gsap\.timeline\s*\(\s*\{\s*paused\s*:\s*true\s*,?\s*\}\s*\)\s*;?").unwrap();
+    let animation = declaration.replace_all(animation, "");
+    format!(
+        "const tl=gsap.timeline({{paused:true}});\n{animation}\n;tl.to({{}},{{duration:0.001}},{});\nwindow.__timelines={{main:tl}};\n",
+        duration - 0.001
+    )
+}
 async fn prepare(
     id: &str,
     composition: &Composition,
@@ -261,15 +269,7 @@ async fn prepare(
     .await?;
     let encoded = serde_json::to_vec_pretty(composition)?;
     tokio::fs::write(dir.join("composition.json"), encoded).await?;
-    let html = format!(
-        r##"<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><style>html,body{{margin:0;width:1280px;height:720px;overflow:hidden;background:#081726;font-family:Arial,sans-serif}}#main{{position:relative;width:1280px;height:720px}}svg{{display:block;width:1280px;height:720px}}{}</style></head><body><div id="main" data-composition-id="main" data-start="0" data-duration="{}" data-width="1280" data-height="720">{}</div><script src="assets/gsap.min.js"></script><script>const tl=gsap.timeline({{paused:true}});{};tl.to({{}},{{duration:0.001}},{});window.__timelines={{main:tl}};</script></body></html>"##,
-        format!("svg{{background:#f8fafc}}{}", composition.css),
-        composition.duration,
-        composition.svg,
-        composition.animation,
-        composition.duration - 0.001
-    );
-    tokio::fs::write(dir.join("index.html"), html).await?;
+    tokio::fs::write(dir.join("index.html"), composition_html(composition)).await?;
     update(id, |j| {
         j.title = composition.title.clone();
         j.summary = composition.summary.clone();
@@ -280,21 +280,181 @@ async fn prepare(
     });
     Ok(())
 }
+fn composition_html(composition: &Composition) -> String {
+    format!(
+        r##"<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"><style>html,body{{margin:0;width:1280px;height:720px;overflow:hidden;background:#081726;font-family:Arial,sans-serif}}#main{{position:relative;width:1280px;height:720px}}svg{{display:block;width:1280px;height:720px}}{}</style></head><body><div id="main" data-composition-id="main" data-start="0" data-duration="{}" data-width="1280" data-height="720">{}</div><script src="assets/gsap.min.js"></script><script>{}</script></body></html>"##,
+        format!("svg{{background:#f8fafc}}{}", composition.css),
+        composition.duration,
+        normalize_coordinates(&composition.svg),
+        timeline_script(&composition.animation, composition.duration)
+    )
+}
+fn normalize_coordinates(svg: &str) -> String {
+    let attr = regex::Regex::new(
+        r#"\b(x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|width|height)\s*=\s*["']([^"']+)["']"#,
+    )
+    .unwrap();
+    attr.replace_all(svg, |c: &regex::Captures| match arithmetic(&c[2]) {
+        Some(value) => format!("{}=\"{}\"", &c[1], value),
+        None => c[0].to_owned(),
+    })
+    .into_owned()
+}
+fn arithmetic(input: &str) -> Option<f64> {
+    if input.len() > 128
+        || !input
+            .bytes()
+            .all(|c| c.is_ascii_digit() || b". +-*/()".contains(&c))
+    {
+        return None;
+    }
+    struct Parser<'a> {
+        s: &'a [u8],
+        i: usize,
+    }
+    impl Parser<'_> {
+        fn skip(&mut self) {
+            while self.s.get(self.i) == Some(&b' ') {
+                self.i += 1;
+            }
+        }
+        fn atom(&mut self) -> Option<f64> {
+            self.skip();
+            let sign = if self.s.get(self.i) == Some(&b'-') {
+                self.i += 1;
+                -1.0
+            } else {
+                if self.s.get(self.i) == Some(&b'+') {
+                    self.i += 1;
+                }
+                1.0
+            };
+            self.skip();
+            if self.s.get(self.i) == Some(&b'(') {
+                self.i += 1;
+                let v = self.expr()?;
+                self.skip();
+                if self.s.get(self.i) != Some(&b')') {
+                    return None;
+                }
+                self.i += 1;
+                return Some(sign * v);
+            }
+            let start = self.i;
+            while self
+                .s
+                .get(self.i)
+                .is_some_and(|c| c.is_ascii_digit() || *c == b'.')
+            {
+                self.i += 1;
+            }
+            Some(
+                sign * std::str::from_utf8(&self.s[start..self.i])
+                    .ok()?
+                    .parse::<f64>()
+                    .ok()?,
+            )
+        }
+        fn product(&mut self) -> Option<f64> {
+            let mut v = self.atom()?;
+            loop {
+                self.skip();
+                match self.s.get(self.i) {
+                    Some(b'*') => {
+                        self.i += 1;
+                        v *= self.atom()?;
+                    }
+                    Some(b'/') => {
+                        self.i += 1;
+                        v /= self.atom()?;
+                    }
+                    _ => return Some(v),
+                }
+            }
+        }
+        fn expr(&mut self) -> Option<f64> {
+            let mut v = self.product()?;
+            loop {
+                self.skip();
+                match self.s.get(self.i) {
+                    Some(b'+') => {
+                        self.i += 1;
+                        v += self.product()?;
+                    }
+                    Some(b'-') => {
+                        self.i += 1;
+                        v -= self.product()?;
+                    }
+                    _ => return Some(v),
+                }
+            }
+        }
+    }
+    let mut p = Parser {
+        s: input.as_bytes(),
+        i: 0,
+    };
+    let v = p.expr()?;
+    p.skip();
+    if p.i == p.s.len() && v.is_finite() {
+        Some(v)
+    } else {
+        None
+    }
+}
+async fn saved_composition(id: &str) -> Option<Composition> {
+    let (a, b) = id.split_once('-')?;
+    if a.is_empty()
+        || b.is_empty()
+        || !a.bytes().all(|c| c.is_ascii_digit())
+        || !b.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let bytes = tokio::fs::read(directory(id).join("composition.json"))
+        .await
+        .ok()?;
+    let composition: Composition = serde_json::from_slice(&bytes).ok()?;
+    composition.validate().ok()?;
+    Some(composition)
+}
+async fn restore(id: &str) {
+    if jobs().lock().unwrap().contains_key(id) {
+        return;
+    }
+    if let Some(c) = saved_composition(id).await {
+        let mut j = new_job("saved", "Project đã lưu");
+        j.id = id.to_owned();
+        j.title = c.title;
+        j.summary = c.summary;
+        j.duration = c.duration;
+        j.storyboard = c.storyboard;
+        j.warnings = c.warnings;
+        j.status = "ready".into();
+        let mut map = jobs().lock().unwrap();
+        if map.len() < 100 {
+            map.entry(id.to_owned()).or_insert(j);
+        }
+    }
+}
 async fn status(Path(id): Path<String>) -> Response {
+    restore(&id).await;
     match jobs().lock().unwrap().get(&id).cloned() {
         Some(j) => Json(j).into_response(),
         None => failure(
             StatusCode::NOT_FOUND,
-            "Không tìm thấy video. Project tạm hết hiệu lực khi server khởi động lại.",
+            "Không tìm thấy project video đã lưu.",
         ),
     }
 }
 async fn preview(Path(id): Path<String>) -> Response {
+    restore(&id).await;
     if !jobs().lock().unwrap().contains_key(&id) {
         return failure(StatusCode::NOT_FOUND, "Không tìm thấy video.");
     }
-    match tokio::fs::read_to_string(directory(&id).join("index.html")).await {
-        Ok(html) => {
+    match saved_composition(&id).await {
+        Some(composition) => {
+            let html = composition_html(&composition);
             // Inline only the pinned GSAP dependency. This page is consumed as sandboxed srcdoc.
             let gsap = tokio::fs::read_to_string("render/node_modules/gsap/dist/gsap.min.js")
                 .await
@@ -312,10 +472,11 @@ async fn preview(Path(id): Path<String>) -> Response {
             )
                 .into_response()
         }
-        Err(_) => failure(StatusCode::CONFLICT, "Video chưa sẵn sàng."),
+        None => failure(StatusCode::CONFLICT, "Video chưa sẵn sàng."),
     }
 }
 async fn render(Path(id): Path<String>) -> Response {
+    restore(&id).await;
     {
         let mut map = jobs().lock().unwrap();
         let Some(j) = map.get_mut(&id) else {
@@ -333,6 +494,18 @@ async fn render(Path(id): Path<String>) -> Response {
     let response = json!({"id":id,"status":"queued"});
     tokio::spawn(async move {
         let _permit = slots().acquire_owned().await.unwrap();
+        if let Some(c) = saved_composition(&id).await {
+            if tokio::fs::write(directory(&id).join("index.html"), composition_html(&c))
+                .await
+                .is_err()
+            {
+                update(&id, |j| {
+                    j.status = "render_failed".into();
+                    j.error = Some("Không cập nhật được project render.".into());
+                });
+                return;
+            }
+        }
         update(&id, |j| j.status = "rendering".into());
         let child = Command::new("node")
             .arg("scripts/hyperframes-render.mjs")
@@ -432,6 +605,39 @@ async fn demo() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn numeric_svg_expressions_are_resolved_without_executing_code() {
+        let svg =
+            normalize_coordinates(r#"<line x2="100+8*14.142" y2="650-8*10"/><rect width="50%"/>"#);
+        assert!(svg.contains("x2=\"213.136\""));
+        assert!(svg.contains("y2=\"570\""));
+        assert!(svg.contains("width=\"50%\""));
+        assert_eq!(arithmetic("(2+3)*4"), Some(20.0));
+        assert_eq!(arithmetic("1/0"), None);
+        assert_eq!(arithmetic("process.exit()"), None);
+    }
+    #[test]
+    fn script_registers_timeline_after_trailing_comment_and_duplicate_declaration() {
+        for animation in [
+            "tl.to('#ball',{x:10,duration:1});\n// giữ hình cuối",
+            "const tl = gsap.timeline({paused:true});\ntl.to('#ball',{x:10,duration:1});\n// hết",
+            "let tl=gsap.timeline({ paused: true });tl.to('#ball',{x:10,duration:1});",
+        ] {
+            let script = format!(
+                "const window={{}};let calls=0;const gsap={{timeline:()=>({{to(){{calls++;return this;}}}})}};\n{}\nif(!window.__timelines?.main || calls!==2)throw Error('Timeline was not registered');",
+                timeline_script(animation, 12.0)
+            );
+            let output = std::process::Command::new("node")
+                .args(["-e", &script])
+                .output()
+                .expect("Node.js required for video tests");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
     #[tokio::test]
     async fn video_generation_uses_html_contract_instead_of_scene_schema() {
         let captured = Arc::new(Mutex::new(serde_json::Value::Null));

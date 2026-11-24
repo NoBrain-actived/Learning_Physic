@@ -11,7 +11,7 @@ Yêu cầu thêm: Node.js 22+, Chrome và FFmpeg trong PATH. Launcher tự cài 
 3. Hoặc chọn nguồn AI, nhập đề rồi bấm **Tạo video bằng AI**.
 4. Phát/dừng/tua để kiểm tra hình và nội dung. Bấm **Xuất MP4**, chờ render, rồi **Tải MP4**.
 
-Video hiện là 1280×720, 30fps, không có âm thanh. Mỗi project lưu HTML, JSON và MP4 tại `video-jobs/<id>/`; lỗi render có `render.log` và `render-live.log`. Nút xuất lại tái sử dụng project, không gọi AI lại. Trạng thái tác vụ đang giữ trong RAM: khi server khởi động lại, tạo project mới; file cũ vẫn còn trên đĩa và cần dọn thủ công khi không dùng.
+Video hiện là 1280×720, 30fps, không có âm thanh. Mỗi project lưu HTML, JSON và MP4 tại `video-jobs/<id>/`; lỗi render có `render.log` và `render-live.log`. Nút xuất lại tái sử dụng project, không gọi AI lại. Sau khi server khởi động lại, mở URL `/?video=<id>` để khôi phục project từ JSON đã lưu và tạo lại HTML bằng runtime hiện tại. Job đã khôi phục dùng nhãn nguồn 'Project đã lưu' vì metadata provider cũ chưa được lưu bền vững. File cũ cần dọn thủ công khi không dùng.
 
 Preview chạy trong iframe sandbox, các kết nối mạng của composition bị chặn bằng CSP; GSAP dùng bản cục bộ. Render được xếp hàng một tác vụ mỗi lần, giới hạn 10 phút. Đây là bản chạy local để kiểm chứng; trước khi public thành dịch vụ nhiều người cần bổ sung đăng nhập, quota, lưu job bền vững và worker/container cô lập. Chất lượng khoa học của output AI vẫn cần giáo viên xem lại. Vòng AI tự xem ảnh và sửa cảnh chưa được tự động hóa ở bản này.
 
