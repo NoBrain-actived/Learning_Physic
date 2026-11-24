@@ -1,5 +1,16 @@
 # Physics Studio Rust
 
+## Thử nghiệm ảnh storyboard bằng AI local iContent
+
+`scripts/local-storyboard.py` là pilot độc lập: gọi text API trong `.env` để viết storyboard 3 cảnh, dùng FLUX.2 klein 4B sẵn trong iContent để vẽ, dùng ảnh đầu làm reference cho hai ảnh sau, rồi tạo project HyperFrames. Không tải/copy model và không thay đổi mã iContent. Chế độ thử dùng Vulkan với ngân sách 1,8 GiB, text encoder và VAE trên CPU để phù hợp GTX 1650 4 GB.
+
+```powershell
+& 'D:\Youtube\Tools\iContent-0.6.1\iContent\.venv\Scripts\python.exe' scripts/local-storyboard.py --problem-file render/ship-problem.txt
+node scripts/hyperframes-render.mjs video-jobs/local-storyboard-pilot
+```
+
+Kết quả nằm trong `video-jobs/local-storyboard-pilot/`: `storyboard.json`, `assets/scene-*.png`, `index.html`, `output.mp4`. Chạy lại sẽ tái sử dụng storyboard và ảnh đã có; dùng `--output video-jobs/ten-moi` cho một thử nghiệm khác. Video này là ảnh minh họa với chuyển cảnh/zoom và nhãn, chưa phải mô phỏng liên tục vật thể theo phương trình. Pilot chưa được nối vào nút tạo video của website.
+
 ## Video HTML/SVG + GSAP (HyperFrames)
 
 Trang chính hiện dùng luồng video mới: nhập đề → AI trả storyboard + SVG/CSS + animation GSAP → xem trước → xuất MP4 bằng HyperFrames. Không cần Blender. Bản Three.js trước đó vẫn mở tại `/classic`.
