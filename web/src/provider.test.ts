@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import { analysisPayload, chooseProvider, readProviderPreference, saveProviderPreference, type ProviderStatus } from './provider';
+test('3D is explicit; 2D payload stays backward compatible',()=>{
+  expect(analysisPayload('problem','api')).toEqual({problem:'problem',provider:'api'});
+  expect(analysisPayload('problem','api',true)).toEqual({problem:'problem',provider:'api',use3d:true});
+});
 
 const status = (api: boolean, local: boolean, defaultProvider: 'api' | 'local' | null): ProviderStatus => ({
   providers: {

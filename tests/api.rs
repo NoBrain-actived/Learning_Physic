@@ -295,7 +295,7 @@ async fn valid_provider_json_is_validated_and_returned() {
 }
 
 #[tokio::test]
-async fn generic_provider_scene_is_canonicalized_to_the_xy_plane() {
+async fn generic_provider_scene_with_nonzero_z_is_rejected_instead_of_flattened() {
     let mut content: Value = serde_json::from_str(&provider_content()).unwrap();
     content["scene"]["bounds"]["zMin"] = json!(-8);
     content["scene"]["bounds"]["zMax"] = json!(12);
@@ -305,12 +305,12 @@ async fn generic_provider_scene_is_canonicalized_to_the_xy_plane() {
         json!({
             "id": "vector", "label": "v", "shape": "line", "color": "#FF826E", "size": 0.1,
             "position": {"x": 0, "y": 0, "z": 5}, "points": [{"x": 0, "y": 0, "z": 4}, {"x": 2, "y": 1, "z": 6}],
-            "motion": {"kind": "ballistic", "velocity": {"x": 1, "y": 2, "z": 9}, "acceleration": {"x": 0, "y": -10, "z": -4}, "stopAtGround": false}, "trail": false
+            "motion": {"kind": "ballistic", "velocity": {"x": 0.1, "y": 0.2, "z": 9}, "acceleration": {"x": 0, "y": -0.1, "z": -4}, "stopAtGround": false}, "trail": false
         }),
         json!({
             "id": "key", "label": "A", "shape": "sphere", "color": "#52D6D3", "size": 0.2,
             "position": {"x": 0, "y": 0, "z": -7}, "motion": {"kind": "keyframes", "frames": [
-                {"t": 0, "x": 0, "y": 0, "z": 2}, {"t": 1, "x": 1, "y": 1, "z": 8}
+                {"t": 0, "x": 0, "y": 0, "z": 2}, {"t": 1, "x": 1, "y": 1, "z": 8}, {"t": 4, "x": 1, "y": 1, "z": 8}
             ]}, "trail": false
         }),
     ]);
@@ -326,34 +326,42 @@ async fn generic_provider_scene_is_canonicalized_to_the_xy_plane() {
         "api",
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let value: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(value["scene"]["bounds"]["zMin"].as_f64(), Some(-1.0));
-    assert_eq!(value["scene"]["bounds"]["zMax"].as_f64(), Some(1.0));
-    assert_eq!(
-        value["scene"]["entities"][0]["position"]["z"].as_f64(),
-        Some(0.0)
-    );
-    assert_eq!(
-        value["scene"]["entities"][0]["motion"]["amplitude"]["z"].as_f64(),
-        Some(0.0)
-    );
-    assert_eq!(
-        value["scene"]["entities"][1]["points"][1]["z"].as_f64(),
-        Some(0.0)
-    );
-    assert_eq!(
-        value["scene"]["entities"][1]["motion"]["velocity"]["z"].as_f64(),
-        Some(0.0)
-    );
-    assert_eq!(
-        value["scene"]["entities"][1]["motion"]["acceleration"]["z"].as_f64(),
-        Some(0.0)
-    );
-    assert_eq!(
-        value["scene"]["entities"][2]["motion"]["frames"][1]["z"].as_f64(),
-        Some(0.0)
-    );
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(body.contains("2D"), "{body}");
+}
+
+#[tokio::test]
+async fn api_rejects_oversized_json_bodies_before_deserializing_projects() {
+    let app = app_router(AppState::new(config(None, false)));
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/projects")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            "{{\"response\":{{}},\"padding\":\"{}\"}}",
+            "x".repeat(300_001)
+        )))
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn importing_a_nonplanar_scene_is_rejected_without_rewriting_coordinates() {
+    let mut imported: Value = serde_json::from_str(&provider_content()).unwrap();
+    imported["scene"]["entities"][0]["position"]["z"] = json!(1.0);
+    let (status, result) = send(
+        AppState::new(config(None, false)),
+        "POST",
+        "/api/projects",
+        Some(json!({
+            "response": imported,
+            "problem": "Mô phỏng một vật trong không gian ba chiều."
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(result["error"].as_str().unwrap().contains("2D"));
 }
 
 #[tokio::test]

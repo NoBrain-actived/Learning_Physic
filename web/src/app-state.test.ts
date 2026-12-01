@@ -36,5 +36,48 @@ describe('request result ownership', () => {
     resolve(response);
     expect(await pending).toBeNull();
   });
+
+  it('only lets the newest load commit when the problem is unchanged', async () => {
+    const state = new RequestGate();
+    const first = state.snapshot();
+    let resolve!: (value: PhysicsResponse) => void;
+    const pending = ownedRequest(state, first, () => new Promise<PhysicsResponse>(done => { resolve = done; }));
+    const second = state.snapshot();
+    const saved = { ...response, title: 'New saved project', problem: 'Saved problem' };
+    expect(state.commit(second, saved)).toBe(true);
+    resolve(response);
+    expect(await pending).toBeNull();
+    expect(state.result).toBe(saved);
+  });
+
+  it('invalidates cancelled tokens even if the same problem is submitted again', () => {
+    const state = new RequestGate();
+    state.edit('A ball falls from a height of twenty metres.');
+    const cancelled = state.begin()!;
+    state.cancel();
+    expect(state.commit(cancelled, response)).toBe(false);
+    const retry = state.begin()!;
+    expect(state.commit(retry, response)).toBe(true);
+    expect(state.commit(cancelled, { ...response, title: 'Late cancellation result' })).toBe(false);
+    expect(state.result).toBe(response);
+  });
+
+  it('does not start an operation whose token is already stale', async () => {
+    const state = new RequestGate();
+    const token = state.snapshot();
+    state.cancel();
+    let started = false;
+    expect(await ownedRequest(state, token, async () => { started = true; return response; })).toBeNull();
+    expect(started).toBe(false);
+  });
+
+  it('keeps the saved problem associated with a result and clears it for a demo', () => {
+    const state = new RequestGate();
+    state.edit('An unrelated problem was in the editor.');
+    state.commit(state.snapshot(), { ...response, problem: 'The saved problem' });
+    expect(state.resultProblem).toBe('The saved problem');
+    state.commit(state.snapshot(), response, '');
+    expect(state.resultProblem).toBe('');
+  });
 });
 

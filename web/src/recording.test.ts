@@ -40,5 +40,52 @@ describe('recording lifecycle', () => {
     recorder.onerror?.();
     recorder.onstop?.();
     expect(result.values()).toEqual({ tracksStopped: 1, restored: 1, succeeded: 0, failed: 1 });
+    expect(recorder.state).toBe('inactive');
+  });
+
+  it('cancels an active recording without exporting or reporting an error', () => {
+    const recorder = new FakeRecorder();
+    const result = fixture(recorder);
+    recorder.ondataavailable?.({ data: new Blob(['partial']) });
+    const lateStop = recorder.onstop;
+    const lateData = recorder.ondataavailable;
+    result.session!.cancel();
+    lateData?.({ data: new Blob(['late']) });
+    lateStop?.();
+    result.session!.cancel();
+    expect(recorder.state).toBe('inactive');
+    expect(result.session!.chunks).toHaveLength(1);
+    expect(result.values()).toEqual({ tracksStopped: 1, restored: 1, succeeded: 0, failed: 0 });
+  });
+
+  it('restores the session if stopping the recorder throws', () => {
+    const recorder = new FakeRecorder();
+    recorder.stop = () => { throw new Error('stop failed'); };
+    const result = fixture(recorder);
+    result.session!.stop();
+    expect(result.values()).toEqual({ tracksStopped: 1, restored: 1, succeeded: 0, failed: 1 });
+  });
+
+  it('does not return an active session when start reports an error synchronously', () => {
+    const recorder = new FakeRecorder();
+    recorder.start = () => { recorder.state = 'recording'; recorder.onerror?.(); };
+    const result = fixture(recorder);
+    expect(result.session).toBeNull();
+    expect(recorder.state).toBe('inactive');
+    expect(result.values()).toEqual({ tracksStopped: 1, restored: 1, succeeded: 0, failed: 1 });
+  });
+
+  it('exports the final data exactly once after a successful stop', async () => {
+    const recorder = new FakeRecorder();
+    let exported: Blob | undefined;
+    const session = startRecording({
+      createStream: () => ({ getTracks: () => [] }), createRecorder: () => recorder,
+      mimeType: 'video/webm', onRestore: () => {}, onFailure: () => {},
+      onSuccess: blob => { exported = blob; },
+    })!;
+    recorder.ondataavailable?.({ data: new Blob(['complete']) });
+    session.stop();
+    expect(await exported?.text()).toBe('complete');
+    expect(exported?.type).toBe('video/webm');
   });
 });

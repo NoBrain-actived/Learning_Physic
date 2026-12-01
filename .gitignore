@@ -7,4 +7,13 @@
 /.superpowers/
 *.log
 __pycache__/
+/.env.xingchi
+/.lab-runtime/
+/.env.backup-*
+/tools/cline-runtime/node_modules/
+/.validation/
+/projects/
+/story-projects/
+/.phase2-settings.json
+/.phase2-settings.tmp
 

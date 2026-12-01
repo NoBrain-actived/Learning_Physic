@@ -10,7 +10,7 @@ export type Motion =
 export type Entity = {
   id: string;
   label: string;
-  shape: 'sphere' | 'box' | 'cylinder' | 'line' | 'polyline' | 'text';
+  shape: 'sphere' | 'box' | 'cylinder' | 'line' | 'polyline' | 'text' | 'model';
   color: string;
   size: number;
   height?: number;
@@ -18,14 +18,20 @@ export type Entity = {
   motion: Motion;
   trail?: boolean;
   points?: Vector3Data[];
+  dimensions?: Vector3Data;
+  rotation?: Vector3Data;
+  angularVelocity?: Vector3Data;
+  parts?: Array<{shape: 'box'|'sphere'|'cylinder'|'cone'|'torus';position:Vector3Data;dimensions:Vector3Data;rotation?:Vector3Data;color:string}>;
 };
 
 export type SceneData = {
+  dimension?: '2d' | '3d';
   duration: number;
   bounds: { xMin: number; xMax: number; yMin: number; yMax: number; zMin?: number; zMax?: number };
   groundY: number | null;
   caption: string;
   entities: Entity[];
+  constraints?: Array<{kind: 'distance' | 'parallel' | 'perpendicular' | 'onLine'; a?: string; b?: string; value?: number; tolerance?: number; point?: string; line?: string}>;
 };
 
 export type Analysis = {
@@ -38,6 +44,7 @@ export type Analysis = {
 };
 
 export type PhysicsResponse = {
+  simulation?: import('./simulation-types').SimulationSpec | null;
   title: string;
   summary: string;
   analysis: Analysis;
@@ -45,8 +52,12 @@ export type PhysicsResponse = {
   warnings: string[];
   prompt: string;
   scene: SceneData | null;
-  source: 'ai' | 'demo';
+  source: 'ai' | 'demo' | 'saved';
+  projectId?: string;
+  cached?: boolean;
+  saveWarning?: string;
   problem?: string;
   providerModel?: string;
+  blender?: {jobId:string;url:string;version:string;entityIds:string[];geometryHash:string};
 };
 

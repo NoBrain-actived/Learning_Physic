@@ -1,0 +1,6 @@
+{
+  "name": "physics-xingchi-cline-runtime",
+  "private": true,
+  "type": "module",
+  "dependencies": { "cline": "3.0.75" }
+}

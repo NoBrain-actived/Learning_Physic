@@ -55,7 +55,7 @@ impl AppConfig {
             port: std::env::var("PORT")
                 .ok()
                 .and_then(|value| value.parse().ok())
-                .unwrap_or(3000),
+                .unwrap_or(3001),
             static_root: std::env::var_os("STATIC_ROOT")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("web/dist")),

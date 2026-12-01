@@ -1,10 +1,24 @@
 # Physics Studio Rust
 
-## Chế độ chính: Three.js + OpenAI
+**Mới: [Thủy tĩnh khối gỗ trong nước](README-SIMULATION.md#khối-gỗ-trong-nước--thủy-tĩnh)** — mẫu [buoyancy-wood.json](examples/buoyancy-wood.json), lực nổi tính theo thể tích chìm, không phải hoạt ảnh/lực hằng.
 
-Trang `/` hiện mở giao diện Three.js, dùng `/api/analyze` để chuyển đề thành phân tích và đặc tả cảnh JSON; model không thực thi JavaScript tùy ý trong trình duyệt. `.env` hiện chọn OpenAI `gpt-6-luna`. Nút API dùng model trong `.env`, không cần nhập key ở giao diện. Các model OpenAI suy luận dùng `max_completion_tokens=16384`, `reasoning_effort=low`, bỏ `temperature` tùy chỉnh; cảnh bị cắt token được báo riêng thay vì cố dựng JSON thiếu.
+**Tài liệu kỹ thuật hiện hành: [ARCHITECTURE.md](ARCHITECTURE.md)** — pipeline AI, Blender MCP, Rapier, cache/token, vòng đời tiến trình và kiểm thử.
 
-Nhánh Three.js hiện là **minh họa 2D trên XY**, không phải trình dựng 3D tùy ý. Có phát/dừng, tua, tốc độ, lưu PNG và ghi WebM bằng trình duyệt. Khởi động bằng `scripts/start-cloud.ps1 -SkipBuild` sau khi đã build. Giao diện SVG/GSAP và xuất MP4 trước đó vẫn ở `/video`; project đã lưu mở bằng `/video?video=<id>`. `/classic` là đường dẫn tương thích tới Three.js.
+Tien do va diem tiep tuc: [PROCESS.md](PROCESS.md). So chuc nang hien co: [APP-NOTES.md](APP-NOTES.md).
+
+**Mới: [Blender 5.3 qua MCP](README-BLENDER.md)** — checkbox 3D tùy chọn, model GLB thật, timeline/PNG/WebM trên viewer; không chọn vẫn dùng 2D. Dùng “Mở cảnh mẫu” khi đã tick3D để thử không gọi AI.
+
+> Cấu hình hiện tại của bản lab: [3 API slots](README-API-SLOTS.md). File `.env` mới có 3 slot trống để tự điền; cấu hình cũ đã sao lưu.
+
+> Đây là bản clone thử nghiệm Xingchi/Cline riêng. Hướng dẫn chạy đúng bản này: [README-XINGCHI.md](README-XINGCHI.md). Các hướng dẫn bên dưới được giữ từ dự án gốc.
+
+## Bản lab hiện tại
+
+Trang `/` dùng Three.js và `/api/analyze` để biến đề thành phân tích cùng đặc tả scene JSON. Theo cấu hình, API có thể chạy pipeline ba slot độc lập `ANALYZE → GENERATE → REVIEW`; local provider và Cline/Xingchi cũng có adapter riêng. Key chỉ được dùng ở backend/worker, không gửi xuống trình duyệt. Xem cách chạy đúng branch này tại [README-XINGCHI.md](README-XINGCHI.md) và contract slot tại [README-API-SLOTS.md](README-API-SLOTS.md).
+
+Scene chỉ là **minh họa 2D trên mặt phẳng XY**; chế độ khối nổi không suy ra hình học 3D. Có phát/dừng, tua, tốc độ, lưu PNG và ghi WebM bằng trình duyệt. `/video` là luồng SVG/GSAP riêng để xem trước và xuất MP4; project đã lưu mở bằng `/video?video=<id>`. `/classic` là đường dẫn tương thích tới Three.js.
+
+Các scene sai contract, có tọa độ z khác 0 hoặc vượt bounds bị từ chối thay vì tự sửa âm thầm. Video chỉ chấp nhận SVG/CSS có cấu trúc và animation GSAP theo allowlist; preview sandbox và renderer giới hạn mạng. Đây vẫn là ứng dụng local/lab: validator hình học không chứng minh toàn bộ ngữ nghĩa vật lý, AI có thể sai, và giáo viên cần kiểm tra nội dung. Chưa phù hợp để public như dịch vụ nhiều người dùng; trước đó cần có xác thực/phân quyền, quota, lưu trữ bền vững, cô lập worker và vận hành production.
 
 ## Dừng và khởi động lại trên Windows
 
@@ -40,6 +54,8 @@ Video hiện là 1280×720, 30fps, không có âm thanh. Mỗi project lưu HTML
 
 Preview chạy trong iframe sandbox, các kết nối mạng của composition bị chặn bằng CSP; GSAP dùng bản cục bộ. Render được xếp hàng một tác vụ mỗi lần, giới hạn 10 phút. Đây là bản chạy local để kiểm chứng; trước khi public thành dịch vụ nhiều người cần bổ sung đăng nhập, quota, lưu job bền vững và worker/container cô lập. Chất lượng khoa học của output AI vẫn cần giáo viên xem lại. Vòng AI tự xem ảnh và sửa cảnh chưa được tự động hóa ở bản này.
 
+Thư viện hiển thị và cache chỉ đọc/kiểm tra tối đa 200 project mới nhất; các project cũ vẫn nằm trên đĩa và mở được bằng ID/URL đã lưu, nhưng có thể không còn được trả từ cache.
+
 Prompt video ở `src/video-prompt.txt`. AI hiện trả JSON gồm `title`, `summary`, `duration`, `storyboard`, `warnings`, `svg`, `css`, `animation`. Host đăng ký timeline HyperFrames; model chỉ viết các tween vào `tl` và không cần sinh code quản lý render.
 
 `render/cargo-ship.json` là mẫu tàu chở hàng được dựng và kiểm tra trực tiếp. Luồng **Tạo video bằng AI** đã dùng mẫu này cho tàu đi thẳng trên biển phẳng với vận tốc đầu/cuối không âm và khoảng thời gian được cho rõ. Model chỉ trích số, đơn vị và câu gốc bằng prompt `src/video-plan-prompt.txt`; Rust đối chiếu từng cặp số–đơn vị với đề, đổi đơn vị, tính gia tốc/quãng đường và tạo easing/nhãn từ dữ kiện mới. Không lấy 18/36/100 từ mẫu khi AI thiếu dữ kiện. Ví dụ 18→36 km/h trong 100 s cho 750 m; 36→54 km/h trong 40 s cho 500 m. Gia tốc bằng 0 hoặc âm cũng được xử lý. Cảnh dựng theo mẫu được ghi rõ trong storyboard/lưu ý.
@@ -54,13 +70,17 @@ Mỗi job AI lưu `ai-plan.txt` và `ai-plan-info.json` (finish reason, usage); 
 
 Blender và Spline không bắt buộc. Cảnh mẫu hoạt động ngay cả khi chưa có API key.
 
-## Yêu cầu
+## Hướng dẫn lịch sử của project gốc
+
+Các hướng dẫn bên dưới được giữ lại từ upstream tại `D:\physics-studio-rust`; không dùng chúng để khởi động clone Xingchi này. Dùng `scripts/start-pipeline.ps1` và các hướng dẫn ở đầu README.
+
+### Yêu cầu
 
 - Rust stable (đã cài qua rustup)
 - Node.js 22+
 - Chrome, Edge hoặc Firefox mới
 
-## Chạy nhanh
+### Chạy nhanh
 
 Trong PowerShell:
 
@@ -80,7 +100,7 @@ $env:ICONTENT_ROOT = 'D:\duong-dan-moi\iContent'
 
 Qwen dùng cổng `11435`, context 8192 và có thể mất 20–40 giây để nạp lần đầu. Model chiếm phần lớn VRAM 4 GB khi Physics Studio đang chạy; đóng cửa sổ hoặc nhấn `Ctrl+C` để script trả tài nguyên. Có thể đổi cổng bằng `-AiPort 11436`.
 
-## Bật thêm AI cloud
+### Bật thêm AI cloud
 
 Sao chép `.env.example` thành `.env` và điền:
 
@@ -107,7 +127,7 @@ Endpoint phải hỗ trợ `POST /chat/completions` và `response_format: {"type
 
 API được chọn mặc định khi khả dụng; nếu không có API thì Local được chọn. Trình duyệt nhớ lựa chọn hợp lệ gần nhất. Một nguồn bị lỗi sẽ trả lỗi rõ ràng và **không** âm thầm chuyển sang nguồn còn lại, nên bạn luôn biết kết quả đến từ đâu. Không có nguồn nào, giao diện vẫn tải cảnh mẫu tại `/api/demo`.
 
-## Phát triển
+### Phát triển project gốc
 
 Chạy backend:
 
@@ -121,17 +141,18 @@ Chạy frontend ở terminal khác:
 npm --prefix web run dev
 ```
 
-Vite chạy tại <http://127.0.0.1:5173> và proxy `/api` sang Rust.
+Script này build bundle, bật Vite build watcher và chạy Rust trên <http://127.0.0.1:3001>; refresh trang sau khi frontend được build lại.
 
 ## Kiểm thử
 
 ```powershell
-cargo test
+cargo test --all-targets
 npm --prefix web test
 npm --prefix web run build
+node --test lab/*.test.mjs tests/video-validation.test.mjs tests/video-render-guard.test.mjs
 ```
 
-Rust kiểm tra contract JSON, giới hạn cảnh, quỹ đạo, API, redaction và static files. Vitest kiểm tra công thức chuyển động tương ứng cùng quyền sở hữu kết quả request.
+Rust kiểm tra contract JSON, giới hạn cảnh, quỹ đạo, API, redaction, project và static files. Vitest kiểm tra chuyển động, request ownership, preview channel và recording lifecycle. Node tests kiểm tra worker, SVG/JS allowlist và giới hạn mạng của renderer. Tùy chọn browser smoke test cần đặt `VIDEO_TEST_CHROME` trỏ tới Chrome executable rồi chạy `node --test tests/video-render-smoke.test.mjs`.
 
 ## Khả năng hiện tại
 
@@ -142,4 +163,8 @@ Rust kiểm tra contract JSON, giới hạn cảnh, quỹ đạo, API, redaction
 - Responsive, hỗ trợ bàn phím và reduced motion.
 
 Đây là MVP minh họa, không phải bộ giải vật lí tổng quát. AI có thể hiểu sai đề; người dùng cần kiểm tra dữ kiện và phép tính được hiển thị.
+
+# Thí nghiệm tương tác mới
+
+Xem [README-SIMULATION.md](README-SIMULATION.md): checkbox tương tác, kéo giữ vật, đổi tham số, bộ kiểm dữ kiện và hai mẫu chạy không tốn API.
 

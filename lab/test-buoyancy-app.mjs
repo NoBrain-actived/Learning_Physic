@@ -1,0 +1,26 @@
+// Existing local Blender project + real Chrome/Rapier. No AI requests.
+import assert from 'node:assert/strict';
+import {readFile,writeFile,mkdir,readdir,stat} from 'node:fs/promises';
+import {join} from 'node:path';
+import * as THREE from '../web/node_modules/three/build/three.module.js';
+import puppeteer from '../render/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+import {root} from './config.mjs';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const project=JSON.parse(await readFile(join(root,'.lab-runtime/buoyancy-fix/project.json'),'utf8'));
+const browser=await puppeteer.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--enable-unsafe-swiftshader']});
+try{
+ const page=await browser.newPage(),errors=[],calls=[];await page.setViewport({width:1440,height:1080});page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.method()==='POST'&&/\/api\/(analyze|blender)/.test(r.url()))calls.push(r.url());});
+ await page.goto(`http://127.0.0.1:3001/?project=${project.projectId}`,{waitUntil:'networkidle0'});await page.waitForFunction(()=>!document.querySelector('#simulation-panel').hidden);
+ await page.click('#simulation-content input[type=checkbox]');await page.click('#simulation-content button');await page.waitForSelector('output[data-body=wood]');await page.$eval('#play',n=>n.click());await page.$eval('#reset',n=>n.click());
+ const state=async()=>{const text=await page.$eval('output[data-body=wood]',n=>n.textContent);return {text,y:Number(text.match(/y=([\d.-]+)/)[1]),v:Number(text.match(/v=([\d.-]+)/)[1]),fraction:Number(text.match(/chìm=([\d.-]+)/)[1]),force:Number(text.match(/F_A=([\d.-]+)/)[1])};};
+ const seek=async seconds=>{await page.$eval('#timeline',(n,v)=>{n.value=String(v);n.dispatchEvent(new Event('input'));},seconds/project.scene.duration*1000);await sleep(160);};
+ await seek(30);const equilibrium=await state();assert.ok(Math.abs(equilibrium.fraction-60)<.2,equilibrium.text);assert.ok(Math.abs(equilibrium.force-48)<.1,equilibrium.text);
+ await page.$eval('#reset',n=>n.click());await sleep(70);await page.$eval('#simulation',n=>n.scrollIntoView({block:'center'}));await sleep(70);
+ const rect=await page.$eval('#simulation',n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}),b=project.scene.bounds,aspect=rect.width/rect.height,d=Math.hypot(b.xMax-b.xMin,b.yMax-b.yMin,b.zMax-b.zMin),h=Math.max(d*1.05,d*1.05/aspect),center=new THREE.Vector3((b.xMax+b.xMin)/2,(b.yMax+b.yMin)/2,(b.zMax+b.zMin)/2),camera=new THREE.OrthographicCamera(-h*aspect/2,h*aspect/2,h/2,-h/2,.01,10000),distance=Math.max(10,d*3);
+ camera.position.copy(center).add(new THREE.Vector3(distance*.5,distance*.3,distance));camera.lookAt(center);camera.updateMatrixWorld();const initial=new THREE.Vector3(0,.25,0).project(camera),target=new THREE.Vector3(0,-.3,0).project(camera),screen=p=>({x:rect.x+(p.x+1)/2*rect.width,y:rect.y+(1-p.y)/2*rect.height});
+ const start=screen(initial),end=screen(target);await page.mouse.move(start.x,start.y);await page.mouse.down();await page.mouse.move(end.x,end.y,{steps:10});await sleep(90);const submerged=await state();assert.match(submerged.text,/ĐANG GIỮ/);assert.ok(submerged.fraction>99.9,submerged.text);assert.ok(Math.abs(submerged.force-80)<.1,submerged.text);await page.mouse.up();await page.$eval('#play',n=>n.click());await sleep(250);const rising=await state();assert.ok(rising.y>submerged.y,rising.text);await page.$eval('#play',n=>n.click());
+ await page.$eval('#reset',n=>n.click());await seek(25);await page.$eval('input[data-quantity=rhoWood]',n=>{n.value='900';n.dispatchEvent(new Event('change'));});await seek(45);const denser=await state();assert.ok(Math.abs(denser.fraction-90)<.3,denser.text);
+ await page.$eval('input[data-gravity]',n=>{n.checked=false;n.dispatchEvent(new Event('change'));});await sleep(90);assert.equal((await state()).force,0);await page.$eval('#reset',n=>n.click());await seek(30);
+ if(process.argv.includes('--record')){await page.$eval('#reset',n=>n.click());const dir=join(root,'.lab-runtime/buoyancy-fix/video-'+Date.now());await mkdir(dir,{recursive:true});const cdp=await page.createCDPSession();await cdp.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});await page.$eval('#record-video',n=>n.click());let file;for(let i=0;i<260;i++){file=(await readdir(dir)).find(n=>n.endsWith('.webm'));if(file)break;await sleep(100);}assert.ok(file,'WebM not downloaded');assert.ok((await stat(join(dir,file))).size>10000);console.log('WebM: '+join(dir,file));await cdp.detach();await seek(30);}
+ await page.screenshot({path:join(root,'.lab-runtime/buoyancy-fix/browser.png')});assert.deepEqual(errors,[]);assert.equal(calls.length,0);await writeFile(join(root,'.lab-runtime/buoyancy-fix/verification.json'),JSON.stringify({projectId:project.projectId,equilibrium,submerged,rising,denser,gravityOff:true,aiOrMcpInteractionCalls:0,errors},null,2));console.log(JSON.stringify({projectId:project.projectId,equilibriumPercent:equilibrium.fraction,equilibriumForce:equilibrium.force,submergedForce:submerged.force,denserPercent:denser.fraction,dragRelease:true,aiCalls:0}));
+}finally{await browser.close();}

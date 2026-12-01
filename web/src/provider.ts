@@ -8,6 +8,7 @@ export type ProviderInfo = {
 export type ProviderStatus = {
   providers: Record<ProviderId, ProviderInfo>;
   defaultProvider: ProviderId | null;
+  pipeline?: { enabled: boolean; ready: boolean; message: string | null };
 };
 
 export function chooseProvider(status: ProviderStatus, saved: string | null): ProviderId | null {
@@ -18,8 +19,8 @@ export function chooseProvider(status: ProviderStatus, saved: string | null): Pr
   return null;
 }
 
-export function analysisPayload(problem: string, provider: ProviderId): { problem: string; provider: ProviderId } {
-  return { problem, provider };
+export function analysisPayload(problem: string, provider: ProviderId, use3d=false): { problem: string; provider: ProviderId; use3d?:boolean } {
+  return use3d?{ problem, provider, use3d:true }:{problem,provider};
 }
 
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>;

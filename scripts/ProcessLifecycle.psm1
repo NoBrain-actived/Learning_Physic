@@ -9,7 +9,7 @@ function Get-PhysicsAppPort {
             if ($line -match '^\s*PORT\s*=\s*["'']?(\d+)["'']?\s*$') { return [int]$Matches[1] }
         }
     }
-    return 3000
+    return 3001
 }
 function Assert-PhysicsPortAvailable {
     param([int]$Port)

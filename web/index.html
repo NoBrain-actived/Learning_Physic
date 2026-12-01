@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#07131F">
     <meta name="description" content="Biến đề toán và vật lí thành hình minh họa 2D có thể kiểm chứng.">
-    <title>Physics Studio Rust</title>
+    <title>Physics Studio · Phòng thí nghiệm</title>
   </head>
-  <body>
+  <body class="physics-page">
     <header class="lab-bar">
-      <a class="brand" href="/" aria-label="Physics Studio trang chủ"><span class="brand-mark">φ</span><span>Physics Studio</span><small>Rust / Three.js</small></a>
+      <a class="brand" href="/" aria-label="Physics Studio"><span class="brand-mark">φ</span><span>Phòng thí nghiệm</span><small>Quan sát · Tương tác · Khám phá</small></a>
       <a href="/video">Mở video SVG/GSAP</a>
       <div class="connection"><span id="connection-dot"></span><span id="connection-label">Đang kiểm tra máy chủ…</span></div>
     </header>
@@ -17,14 +17,14 @@
       <section class="composer" aria-labelledby="composer-title">
         <div class="section-heading"><span>Đề bài</span><strong id="char-count">0 / 6000</strong></div>
         <h1 id="composer-title">Từ đề bài đến chuyển động.</h1>
-        <p>Nhập đề giáo viên gửi. AI phân tích và lập cảnh; Three.js phát minh họa 2D, hỗ trợ tua và ghi video.</p>
+        <p>Sơ đồ khoa học kiểm chứng được; chuyển sang khối 3D để quan sát. Mở lại project đã lưu không gọi AI.</p>
         <form id="problem-form">
           <fieldset class="provider-picker" id="provider-picker">
             <legend>Nguồn phân tích</legend>
             <div class="provider-options">
               <label class="provider-option" data-provider="api">
                 <input type="radio" name="provider" value="api" disabled>
-                <span><strong>API</strong><small>Mạnh và nhanh</small></span>
+                <span><strong>Pipeline 3 bước</strong><small>3 model / API độc lập</small></span>
               </label>
               <label class="provider-option" data-provider="local">
                 <input type="radio" name="provider" value="local" disabled>
@@ -34,22 +34,29 @@
             <p id="provider-help">Đang kiểm tra các nguồn AI…</p>
           </fieldset>
           <label for="problem">Nội dung cần minh họa</label>
+          <label class="blender-choice" for="use-3d"><input id="use-3d" type="checkbox"><span>Sử dụng 3D · Blender MCP</span></label>
+          <p id="blender-status" class="view-note">Không chọn: minh họa 2D. Chọn: Blender dựng model 3D, web phát chuyển động.</p>
+          <label class="blender-choice"><input id="use-interactive" type="checkbox"><span>Thêm thí nghiệm tương tác · cơ học</span></label>
+          <p class="view-note">Tùy chọn: AI khai báo mô hình một lần. Kéo vật, đổi tham số và render lại không gọi AI.</p>
           <textarea id="problem" maxlength="6000" required placeholder="Ví dụ: Cho tam giác ABC vuông tại A, đường cao AH. Hãy minh họa các điểm, cạnh và góc vuông."></textarea>
           <div class="composer-actions">
             <button class="primary" id="generate" type="submit">Phân tích và dựng cảnh</button>
-            <button class="secondary" id="demo" type="button">Mở cảnh mẫu</button>
+            <button class="secondary" id="demo" type="button">Mở cảnh mẫu</button><button class="secondary" id="demo-force" type="button">Mẫu lực</button><button class="secondary" id="demo-rope" type="button">Mẫu dây</button>
           </div>
         </form>
+        <button id="cancel-task" type="button" hidden>Hủy tác vụ</button>
         <div class="run-status" id="run-status" role="status">Cảnh mẫu sẵn sàng để khám phá.</div>
+        <details class="project-library"><summary>Thư viện project · không gọi AI</summary><button id="refresh-projects" type="button">Làm mới</button><div id="project-list"></div><label class="file-label" for="import-project">Mở project JSON</label><input id="import-project" type="file" accept=".json,application/json"></details>
         <dl class="cost-note"><div><dt>Render lại</dt><dd>≈ 0đ</dd></div><div><dt>Engine</dt><dd>Three.js</dd></div><div><dt>Backend</dt><dd>Rust</dd></div></dl>
       </section>
 
       <section class="viewport" aria-labelledby="scene-title">
         <div class="viewport-top">
-          <div><span class="live-pip"></span><small id="scene-source">HÌNH 2D TRỰC TIẾP</small><h2 id="scene-title">Đang khởi động bàn minh họa…</h2></div>
-          <div class="viewport-actions"><button id="save-image" type="button" disabled>Lưu PNG</button><button id="record-video" type="button" disabled>Ghi WebM</button></div>
+          <div><span class="live-pip"></span><small id="scene-source">HÌNH 2D TRỰC TIẾP</small><h2 id="scene-title">Đang khởi động bàn minh họa…</h2><p id="interaction-status" role="status"></p><button id="interaction-action" type="button">Thiết lập tương tác</button></div>
+          <div class="viewport-actions"><select id="view-mode" aria-label="Chế độ hiển thị"><option value="2d">2D · sơ đồ</option><option value="3d">3D · khối nổi</option></select><button id="zoom-out" type="button" aria-label="Thu nhỏ cảnh">−</button><output id="zoom-level" aria-label="Độ phóng đại">100%</output><button id="zoom-in" type="button" aria-label="Phóng to cảnh">+</button><button id="reset-view" type="button">Góc gốc</button><button id="export-project" type="button" disabled>Lưu project</button><button id="save-image" type="button" disabled>PNG</button><button id="record-video" type="button" disabled>WebM</button></div>
         </div>
-        <div class="canvas-wrap"><canvas id="simulation" aria-label="Hình minh họa toán và vật lí hai chiều"></canvas><span id="scene-caption" class="scene-caption">Mặt phẳng XY · trục y hướng lên</span><span class="axis-mark">Y ↑<br> X →</span></div>
+        <div class="canvas-wrap"><div class="viewport-boundary" aria-hidden="true"></div><span class="boundary-label">Vùng quan sát · không phải tường va chạm</span><canvas id="simulation" aria-label="Hình minh họa toán và vật lí hai chiều"></canvas><span id="scene-caption" class="scene-caption">Mặt phẳng XY · trục y hướng lên</span><span class="axis-mark">Y ↑<br> X →</span></div>
+        <details id="simulation-panel" class="simulation-panel" hidden><summary>Thí nghiệm tương tác · không gọi AI</summary><div id="simulation-content"></div></details>
         <div class="transport">
           <button id="play" class="play" type="button" disabled aria-label="Phát mô phỏng">▶</button>
           <button id="reset" type="button" disabled aria-label="Chạy lại">↺</button>
@@ -67,6 +74,8 @@
           <article><h3>Nguyên lí & tính toán</h3><ul id="calculations"></ul></article>
           <article><h3>Kết luận</h3><ul id="answers"></ul></article>
         </div>
+        <details class="scene-editor"><summary>Chỉnh đặc tả · kiểm chứng trước khi lưu</summary><p>Thay vị trí, kích thước, màu, chuyển động. Giữ nguyên dữ kiện khoa học; validator không thay thế giáo viên.</p><textarea id="scene-json" spellcheck="false" aria-label="Đặc tả cảnh JSON"></textarea><button id="apply-scene" type="button">Kiểm tra và lưu bản mới</button><output id="edit-result" role="status"></output></details>
+        <p class="view-note">3D thêm chiều sâu, vật liệu và góc nhìn; không tự suy ra hình học không gian từ đề 2D. Kéo để xoay; dùng nút − / + để thu phóng. Cuộn chuột chỉ cuộn trang.</p>
         <div id="notes" class="notes"></div>
       </section>
     </main>

@@ -47,6 +47,19 @@ async fn production_bundle_is_served_but_environment_files_are_not() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(response.headers()["x-frame-options"], "SAMEORIGIN");
+    assert!(
+        response.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("script-src 'self'")
+    );
+    let csp = response.headers()["content-security-policy"]
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("'wasm-unsafe-eval'"));
+    assert!(!csp.contains("'unsafe-eval'"));
     let html = String::from_utf8(
         to_bytes(response.into_body(), 1_000_000)
             .await
@@ -78,6 +91,12 @@ async fn production_bundle_is_served_but_environment_files_are_not() {
         .await
         .unwrap();
     assert_eq!(archive_response.status(), StatusCode::OK);
+    assert!(
+        archive_response.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("'unsafe-inline'")
+    );
     let archive_html = to_bytes(archive_response.into_body(), 10000).await.unwrap();
     assert!(String::from_utf8_lossy(&archive_html).contains("SVG video archive"));
 

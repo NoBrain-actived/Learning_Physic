@@ -8,7 +8,7 @@ export interface RecorderLike {
   stop(): void;
 }
 
-export interface RecordingSession { recorder: RecorderLike; chunks: Blob[] }
+export interface RecordingSession { recorder: RecorderLike; chunks: Blob[]; stop(): void; cancel(): void }
 
 export function startRecording(options: {
   createStream(): StreamLike;
@@ -19,26 +19,39 @@ export function startRecording(options: {
   onFailure(): void;
 }): RecordingSession | null {
   let stream: StreamLike | null = null;
+  let recorder: RecorderLike | null = null;
   let finalized = false;
   const chunks: Blob[] = [];
-  const finish = (success: boolean) => {
+  const finish = (outcome: 'success' | 'failure' | 'cancelled') => {
     if (finalized) return;
     finalized = true;
-    stream?.getTracks().forEach((track) => track.stop());
+    if (recorder) {
+      recorder.ondataavailable = recorder.onerror = recorder.onstop = null;
+      if (recorder.state !== 'inactive') { try { recorder.stop(); } catch { /* Tracks still need releasing. */ } }
+    }
+    stream?.getTracks().forEach((track) => { try { track.stop(); } catch { /* Release the remaining tracks. */ } });
     options.onRestore();
-    if (success && chunks.length) options.onSuccess(new Blob(chunks, { type: options.mimeType }));
-    else options.onFailure();
+    if (outcome === 'success' && chunks.length) options.onSuccess(new Blob(chunks, { type: options.mimeType }));
+    else if (outcome !== 'cancelled') options.onFailure();
   };
   try {
     stream = options.createStream();
-    const recorder = options.createRecorder(stream);
-    recorder.ondataavailable = (event: { data: Blob }) => { if (event.data.size) chunks.push(event.data); };
-    recorder.onerror = () => finish(false);
-    recorder.onstop = () => finish(true);
+    recorder = options.createRecorder(stream);
+    recorder.ondataavailable = (event: { data: Blob }) => { if (!finalized && event.data.size) chunks.push(event.data); };
+    recorder.onerror = () => finish('failure');
+    recorder.onstop = () => finish('success');
     recorder.start();
-    return { recorder, chunks };
+    if (finalized) return null;
+    return {
+      recorder, chunks,
+      stop: () => {
+        if (finalized || recorder?.state === 'inactive') return;
+        try { recorder?.stop(); } catch { finish('failure'); }
+      },
+      cancel: () => finish('cancelled'),
+    };
   } catch {
-    finish(false);
+    finish('failure');
     return null;
   }
 }

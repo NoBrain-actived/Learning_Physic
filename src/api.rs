@@ -3,8 +3,9 @@ use std::{sync::Arc, time::Duration};
 use async_trait::async_trait;
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, Request, State},
     http::StatusCode,
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -20,6 +21,9 @@ use crate::{
 };
 
 const MAX_PROVIDER_BYTES: usize = 200_000;
+pub(crate) fn scene_instructions() -> &'static str {
+    SCENE_INSTRUCTIONS
+}
 const SCENE_INSTRUCTIONS: &str = r#"Bạn là người biên soạn kịch bản VIDEO MINH HỌA GIÁO DỤC 2D cho bài toán và bài vật lí. Giáo viên gửi đề để dùng video trong lúc giảng, không nhất thiết yêu cầu lời giải. Hãy xác định hiện tượng, vật thể và diễn biến theo thời gian, rồi trả về duy nhất một JSON object theo contract bên dưới. Mọi nội dung dành cho người học phải viết bằng Tiếng Việt. Không bịa dữ kiện; dùng đơn vị SI khi phù hợp và trục y hướng lên.
 
 HIỂU ĐÚNG ĐẦU VÀO
@@ -51,10 +55,12 @@ QUY TẮC MINH HỌA
 - Vector dùng một line chính và hai line ngắn làm đầu mũi tên. Hình tròn có thể xấp xỉ bằng polyline khép kín.
 - Đặt hình ở trung tâm, có khoảng trống quanh biên. Nhãn ngắn, không chồng lên đường hoặc nhãn khác. Các đối tượng so sánh đặt cạnh nhau.
 - Tọa độ phải chứng minh đúng quan hệ trong đề: điểm thuộc đoạn phải thật sự nằm trên đoạn; đường vuông góc phải tạo góc 90 độ; vật cùng độ cao có cùng y; vector sang phải có điểm cuối x lớn hơn điểm đầu.
+- Khai báo scene.constraints cho các quan hệ cần chứng minh, không dùng chỉ để trang trí: {"kind":"distance","a":"id-diem-A","b":"id-diem-B","value":number,"tolerance":0.01} dùng khoảng cách hai tâm tĩnh; {"kind":"parallel","a":"id-doan-1","b":"id-doan-2"} hoặc perpendicular dùng hai line/polyline đúng hai điểm; {"kind":"onLine","point":"id-diem","line":"id-doan"} kiểm tra thuộc đường thẳng vô hạn, chỉ với hai đối tượng tĩnh. Không dùng onLine để khẳng định thuộc đoạn hữu hạn. Nếu không có quan hệ phù hợp, trả constraints:[]. Giá trị phải theo cùng tỉ lệ tọa độ minh họa, ghi rõ tỉ lệ khác SI trong warnings.
+- Bounds phải chứa toàn bộ bề mặt vật và quỹ đạo, không chỉ chứa tâm. stopAtGround dừng khi đáy hình chạm groundY: sphere tâm ở groundY+size, box/cylinder tâm ở groundY+height/2. Không đặt tâm vật dưới mức tiếp xúc lúc bắt đầu.
 - Có thể dùng tỉ lệ dễ quan sát thay vì tỉ lệ thực. Khi làm vậy, ghi rõ trong warnings. Nếu thiếu dữ kiện, vẽ sơ đồ định tính và ghi giả định trong assumptions.
 - Không trả JavaScript, HTML, Three.js, Markdown hoặc code fence. Chỉ trả đúng một JSON object.
 
-Schema bắt buộc: {"title":string,"summary":string,"analysis":{"givens":string[],"questions":string[],"principles":string[],"calculations":string[],"answers":string[],"visualPlan":string[]},"assumptions":string[],"warnings":string[],"prompt":string,"scene":null|{"duration":number,"bounds":{"xMin":number,"xMax":number,"yMin":number,"yMax":number,"zMin":-1,"zMax":1},"groundY":number|null,"caption":string,"entities":Entity[]}}.
+Schema bắt buộc: {"title":string,"summary":string,"analysis":{"givens":string[],"questions":string[],"principles":string[],"calculations":string[],"answers":string[],"visualPlan":string[]},"assumptions":string[],"warnings":string[],"prompt":string,"scene":null|{"duration":number,"bounds":{"xMin":number,"xMax":number,"yMin":number,"yMax":number,"zMin":-1,"zMax":1},"groundY":number|null,"caption":string,"entities":Entity[],"constraints":Constraint[]}}.
 
 Mỗi Entity cần id duy nhất, label ngắn, shape (sphere|box|line|polyline|text), color #RRGGBB, size dương, height dương cho box, position {x,y,z:0}, trail false, points gồm 2-300 điểm {x,y,z:0} cho line/polyline, và motion. Motion là {"kind":"static"}, {"kind":"ballistic","velocity":{x,y,z:0},"acceleration":{x,y,z:0},"stopAtGround":boolean}, {"kind":"harmonic","amplitude":{x,y,z:0},"omega":number,"phase":number}, hoặc {"kind":"keyframes","frames":[{"t":number,"x":number,"y":number,"z":0},...]}. duration 0.5-30, tối đa 50 entities, bounds hữu hạn.
 
@@ -81,6 +87,26 @@ pub enum ProviderError {
 
 #[async_trait]
 pub trait AiProvider: Send + Sync {
+    async fn analyze_interactive(
+        &self,
+        _config: &AiConfig,
+        _problem: &str,
+        _use3d: bool,
+    ) -> Result<ProviderResponse, ProviderError> {
+        Err(ProviderError::Request(
+            "Interactive simulation requires the three-slot pipeline.".into(),
+        ))
+    }
+
+    async fn analyze3d(
+        &self,
+        _config: &AiConfig,
+        _problem: &str,
+    ) -> Result<ProviderResponse, ProviderError> {
+        Err(ProviderError::Request(
+            "3D Blender hiện cần pipeline API ba slot.".into(),
+        ))
+    }
     async fn analyze(
         &self,
         config: &AiConfig,
@@ -261,14 +287,21 @@ fn scene_response_schema() -> Value {
         "properties": {"xMin": {"type": "number"}, "xMax": {"type": "number"}, "yMin": {"type": "number"}, "yMax": {"type": "number"}, "zMin": {"const": -1}, "zMax": {"const": 1}},
         "required": ["xMin", "xMax", "yMin", "yMax", "zMin", "zMax"], "additionalProperties": false
     });
+    let constraint = json!({"oneOf":[
+        {"type":"object","properties":{"kind":{"const":"distance"},"a":{"type":"string"},"b":{"type":"string"},"value":{"type":"number","minimum":0},"tolerance":{"type":"number","exclusiveMinimum":0,"maximum":0.1}},"required":["kind","a","b","value","tolerance"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"parallel"},"a":{"type":"string"},"b":{"type":"string"}},"required":["kind","a","b"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"perpendicular"},"a":{"type":"string"},"b":{"type":"string"}},"required":["kind","a","b"],"additionalProperties":false},
+        {"type":"object","properties":{"kind":{"const":"onLine"},"point":{"type":"string"},"line":{"type":"string"}},"required":["kind","point","line"],"additionalProperties":false}
+    ]});
     let scene = json!({
         "type": "object",
         "properties": {
             "duration": {"type": "number", "minimum": 0.5, "maximum": 30}, "bounds": bounds,
             "groundY": {"anyOf": [{"type": "number"}, {"type": "null"}]}, "caption": {"type": "string"},
-            "entities": {"type": "array", "minItems": 1, "maxItems": 50, "items": entity}
+            "entities": {"type": "array", "minItems": 1, "maxItems": 50, "items": entity},
+            "constraints":{"type":"array","maxItems":50,"items":constraint}
         },
-        "required": ["duration", "bounds", "groundY", "caption", "entities"], "additionalProperties": false
+        "required": ["duration", "bounds", "groundY", "caption", "entities", "constraints"], "additionalProperties": false
     });
     json!({
         "type": "object",
@@ -286,18 +319,30 @@ fn scene_response_schema() -> Value {
 pub struct AppState {
     pub config: AppConfig,
     provider: Arc<dyn AiProvider>,
+    local_provider: Arc<dyn AiProvider>,
+    cache_enabled: bool,
 }
 
 impl AppState {
     pub fn new(config: AppConfig) -> Self {
         Self {
             config,
-            provider: Arc::new(HttpAiProvider::new()),
+            cache_enabled: true,
+            provider: if crate::pipeline::enabled() {
+                Arc::new(crate::pipeline::PipelineProvider)
+            } else if std::env::var("XINGCHI_CLINE_ENABLED").as_deref() == Ok("1") {
+                Arc::new(crate::xingchi::ClineProvider)
+            } else {
+                Arc::new(HttpAiProvider::new())
+            },
+            local_provider: Arc::new(HttpAiProvider::new()),
         }
     }
 
     pub fn with_provider(mut self, provider: Arc<dyn AiProvider>) -> Self {
         self.provider = provider;
+        self.local_provider = self.provider.clone();
+        self.cache_enabled = false;
         self
     }
 }
@@ -305,22 +350,89 @@ impl AppState {
 pub fn app_router(state: AppState) -> Router {
     let index = state.config.static_root.join("index.html");
     let video = state.config.static_root.join("video.html");
+    let story = state.config.static_root.join("story.html");
     let assets = state.config.static_root.join("assets");
     Router::new()
+        .merge(crate::blender::routes())
         .merge(crate::video::routes())
+        .merge(crate::tasks::routes())
+        .merge(crate::projects::routes())
+        .merge(crate::story::routes())
         .route("/api/status", get(status))
+        .route("/api/lab-progress", get(crate::xingchi::progress))
         .route("/api/demo", get(demo))
         .route("/api/analyze", post(analyze))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .route_service("/", ServeFile::new(index.clone()))
         .route_service("/classic", ServeFile::new(index))
         .route_service("/video", ServeFile::new(video))
+        .route_service("/phase2", ServeFile::new(story.clone()))
+        .route_service("/motion-preview", ServeFile::new(state.config.static_root.join("motion.html")))
+        .route_service("/merge", ServeFile::new(story.clone()))
+        .route_service("/settings", ServeFile::new(story))
         .nest_service("/assets", ServeDir::new(assets))
+        .layer(DefaultBodyLimit::max(300_000))
+        .layer(middleware::from_fn(security_headers))
         .with_state(state)
 }
 
+async fn security_headers(request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert("x-content-type-options", "nosniff".parse().unwrap());
+    headers.insert("referrer-policy", "no-referrer".parse().unwrap());
+    headers.insert("x-frame-options", "SAMEORIGIN".parse().unwrap());
+    headers.insert(
+        "permissions-policy",
+        "camera=(), microphone=(), geolocation=()".parse().unwrap(),
+    );
+    if matches!(path.as_str(), "/" | "/classic" | "/video" | "/phase2" | "/merge" | "/settings" | "/motion-preview") {
+        let scripts = if path == "/video" {
+            "'self' 'unsafe-inline'"
+        } else {
+            "'self' 'wasm-unsafe-eval'"
+        };
+        let policy = format!(
+            "default-src 'self'; script-src {scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; media-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'"
+        );
+        headers.insert("content-security-policy", policy.parse().unwrap());
+    }
+    response
+}
+
 async fn status(State(state): State<AppState>) -> Json<Value> {
-    let api_available = state.config.cloud.api_key.is_some();
+    let pipeline_enabled = crate::pipeline::enabled();
+    let pipeline_config = if pipeline_enabled {
+        Some(crate::pipeline::PipelineConfig::from_env())
+    } else {
+        None
+    };
+    let api_available = if pipeline_enabled {
+        pipeline_config.as_ref().is_some_and(|c| c.is_ok())
+    } else {
+        state.config.cloud.api_key.is_some()
+    };
+    let pipeline_message = pipeline_config
+        .as_ref()
+        .and_then(|c| c.as_ref().err())
+        .cloned();
+    let model = pipeline_config
+        .as_ref()
+        .and_then(|c| c.as_ref().ok())
+        .map(|c| {
+            format!(
+                "{} → {} → {}",
+                c.analyze.model, c.generate.model, c.review.model
+            )
+        })
+        .unwrap_or_else(|| {
+            if pipeline_enabled {
+                "3 slot chưa cấu hình".into()
+            } else {
+                state.config.cloud.model.clone()
+            }
+        });
     let local_available = state.config.local.is_some();
     let default_provider = if api_available {
         Some("api")
@@ -329,16 +441,21 @@ async fn status(State(state): State<AppState>) -> Json<Value> {
     } else {
         None
     };
-    Json(json!({
+    let mut payload = json!({
         "providers": {
-            "api": {"available": api_available, "model": state.config.cloud.model},
+            "api": {"available": api_available, "model": model},
             "local": {
                 "available": local_available,
                 "model": state.config.local.as_ref().map(|config| config.model.as_str())
             }
         },
         "defaultProvider": default_provider,
-    }))
+    });
+    if pipeline_enabled {
+        payload["pipeline"] =
+            json!({"enabled":true,"ready":api_available,"message":pipeline_message});
+    }
+    Json(payload)
 }
 
 async fn demo() -> Response {
@@ -352,19 +469,48 @@ async fn demo() -> Response {
 
 #[derive(Deserialize)]
 struct AnalyzeRequest {
+    #[serde(default)]
+    interactive: bool,
     problem: String,
     provider: String,
+    #[serde(default)]
+    force: bool,
+    #[serde(default, rename = "use3d")]
+    use_3d: bool,
 }
 
-async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeRequest>) -> Response {
+async fn analyze(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<AnalyzeRequest>,
+) -> Response {
     let problem = request.problem.trim();
+    if (request.use_3d || request.interactive)
+        && (request.provider != "api" || !crate::pipeline::enabled())
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "Dựng 3D qua Blender hiện cần nguồn API và pipeline ba slot. Có thể mở mẫu 3D không gọi AI.",
+        );
+    }
     if !(15..=6000).contains(&problem.chars().count()) {
         return error(
             StatusCode::BAD_REQUEST,
             "Đề bài phải có từ 15 đến 6.000 ký tự.",
         );
     }
+    if request.interactive {
+        if let Some(reason) = crate::simulation::unsupported_interaction_reason(problem) {
+            return error(StatusCode::UNPROCESSABLE_ENTITY, reason);
+        }
+    }
     let selected_config = match request.provider.as_str() {
+        "api" if crate::pipeline::enabled() => {
+            if let Err(message) = crate::pipeline::PipelineConfig::from_env() {
+                return error(StatusCode::BAD_REQUEST, &message);
+            }
+            &state.config.cloud
+        }
         "api" if state.config.cloud.api_key.is_some() => &state.config.cloud,
         "local" if state.config.local.is_some() => state.config.local.as_ref().unwrap(),
         "api" | "local" => {
@@ -375,12 +521,111 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
         }
         _ => return error(StatusCode::BAD_REQUEST, "Nguồn AI không hợp lệ."),
     };
-    let provider_response = match state.provider.analyze(selected_config, problem).await {
+    let mut fingerprint = crate::projects::fingerprint(selected_config, &request.provider);
+    if request.use_3d {
+        fingerprint.push_str("-blender3d-v1");
+    }
+    if request.interactive {
+        fingerprint.push_str("-simulation-v1");
+    }
+    if !request.force && state.cache_enabled {
+        if let Some(saved) = crate::projects::cached(problem, &request.provider, &fingerprint).await
+        {
+            let interactive_cache_valid = !request.interactive
+                || validate_response(saved.clone())
+                    .is_ok_and(|r| crate::simulation::require_interactive(&r).is_ok());
+            if interactive_cache_valid {
+                if request.use_3d
+                    && validate_response(saved.clone())
+                        .ok()
+                        .and_then(|v| v.blender)
+                        .is_none_or(|a| !crate::blender::asset_available(&a))
+                {
+                    return error(
+                        StatusCode::CONFLICT,
+                        "Project 3D đã lưu nhưng thiếu asset Blender. Dùng phần chỉnh JSON để dựng lại model, không cần gọi AI.",
+                    );
+                }
+                return Json(saved).into_response();
+            }
+        }
+    }
+    let request_id = headers
+        .get("x-lab-request-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| crate::tasks::valid_id(v))
+        .map(str::to_owned)
+        .unwrap_or_else(crate::tasks::new_id);
+    let task_id = request_id.clone();
+    let work = crate::xingchi::REQUEST_ID.scope(request_id, async {
+        if request.use_3d {
+            crate::blender::ensure_ready()
+                .await
+                .map_err(ProviderError::Request)?;
+            let response = if request.interactive {
+                state
+                    .provider
+                    .analyze_interactive(selected_config, problem, true)
+                    .await?
+            } else {
+                state.provider.analyze3d(selected_config, problem).await?
+            };
+            let value: Value = serde_json::from_str(&response.content)
+                .map_err(|_| ProviderError::Request("AI trả JSON 3D sai định dạng.".into()))?;
+            if request.interactive {
+                let checked = validate_response(value.clone()).map_err(ProviderError::Request)?;
+                crate::simulation::require_interactive(&checked).map_err(ProviderError::Request)?;
+            }
+            let value = crate::blender::build(value)
+                .await
+                .map_err(ProviderError::Request)?;
+            Ok(ProviderResponse {
+                model: response.model,
+                content: value.to_string(),
+            })
+        } else if request.interactive {
+            state
+                .provider
+                .analyze_interactive(selected_config, problem, false)
+                .await
+        } else if request.provider == "local" {
+            state.local_provider.analyze(selected_config, problem).await
+        } else {
+            state.provider.analyze(selected_config, problem).await
+        }
+    });
+    let provider_result = match crate::tasks::manager()
+        .run(&task_id, "scene", Duration::from_secs(900), work)
+        .await
+    {
+        Ok(value) => value,
+        Err(crate::tasks::WorkError::Full | crate::tasks::WorkError::Duplicate) => {
+            return error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Hàng đợi đầy hoặc ID đang chạy. Tối đa 8 tác vụ AI; hãy thử lại sau.",
+            );
+        }
+        Err(crate::tasks::WorkError::Cancelled) => {
+            return error(StatusCode::CONFLICT, "Tác vụ đã hủy.");
+        }
+        Err(_) => {
+            return error(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Tác vụ vượt tổng thời gian 15 phút, kể cả chờ lượt.",
+            );
+        }
+    };
+    let provider_response = match provider_result {
         Ok(response) => response,
+        Err(ProviderError::Request(message))
+            if crate::pipeline::enabled() && request.provider == "api" =>
+        {
+            return error(StatusCode::BAD_GATEWAY, &message);
+        }
         Err(ProviderError::Timeout) => {
             return error(
                 StatusCode::GATEWAY_TIMEOUT,
-                "API AI chưa phản hồi trong thời gian cho phép.",
+                "AI chưa hoàn tất cảnh trong thời gian cho phép. Yêu cầu đã dừng; model có thể đã phản hồi nhưng chưa trả xong JSON.",
             );
         }
         Err(ProviderError::Truncated) => {
@@ -416,7 +661,7 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
         .trim_start_matches("```")
         .trim_end_matches("```")
         .trim();
-    let mut raw: Value = match serde_json::from_str(cleaned) {
+    let raw: Value = match serde_json::from_str(cleaned) {
         Ok(value) => value,
         Err(_) => {
             return error(
@@ -425,61 +670,42 @@ async fn analyze(State(state): State<AppState>, Json(request): Json<AnalyzeReque
             );
         }
     };
-    canonicalize_2d(&mut raw);
     let validated = match validate_response(raw) {
         Ok(value) => value,
         Err(reason) => {
             eprintln!("AI scene validation failed: {reason}");
             return error(
                 StatusCode::BAD_GATEWAY,
-                "AI trả cảnh không hợp lệ; không có cảnh thay thế.",
+                &format!("AI trả cảnh không hợp lệ: {reason}. Không có cảnh thay thế."),
             );
         }
     };
+    if request.interactive {
+        if let Err(reason) = crate::simulation::require_interactive(&validated) {
+            return error(StatusCode::BAD_GATEWAY, &reason);
+        }
+    }
+    if let Err(reason) = crate::simulation::validate_project(&validated, problem) {
+        return error(StatusCode::BAD_GATEWAY, &reason);
+    }
+    if validated.scene.as_ref().is_some_and(|s| s.is_3d()) != request.use_3d {
+        return error(StatusCode::BAD_GATEWAY, "AI trả sai chế độ 2D/3D đã chọn.");
+    }
     let mut value = serde_json::to_value(validated).expect("validated response serializes");
     let object = value.as_object_mut().unwrap();
     object.insert("source".to_owned(), json!("ai"));
     object.insert("problem".to_owned(), json!(problem));
     object.insert("providerModel".to_owned(), json!(provider_response.model));
+    if state.cache_enabled {
+        match crate::projects::save(&value, problem, &request.provider, &fingerprint).await {
+            Ok(id) => value["projectId"] = json!(id),
+            Err(_) => {
+                value["saveWarning"] =
+                    json!("Chưa lưu được vào thư viện. Hãy xuất project JSON để giữ kết quả.")
+            }
+        }
+    }
     Json(value).into_response()
-}
-
-fn canonicalize_2d(raw: &mut Value) {
-    let Some(scene) = raw.get_mut("scene").and_then(Value::as_object_mut) else {
-        return;
-    };
-    if let Some(bounds) = scene.get_mut("bounds").and_then(Value::as_object_mut) {
-        bounds.insert("zMin".to_owned(), json!(-1));
-        bounds.insert("zMax".to_owned(), json!(1));
-    }
-    let Some(entities) = scene.get_mut("entities").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for entity in entities {
-        force_vector_2d(entity.get_mut("position"));
-        if let Some(points) = entity.get_mut("points").and_then(Value::as_array_mut) {
-            for point in points {
-                force_vector_2d(Some(point));
-            }
-        }
-        let Some(motion) = entity.get_mut("motion").and_then(Value::as_object_mut) else {
-            continue;
-        };
-        for key in ["velocity", "acceleration", "amplitude"] {
-            force_vector_2d(motion.get_mut(key));
-        }
-        if let Some(frames) = motion.get_mut("frames").and_then(Value::as_array_mut) {
-            for frame in frames {
-                force_vector_2d(Some(frame));
-            }
-        }
-    }
-}
-
-fn force_vector_2d(value: Option<&mut Value>) {
-    if let Some(vector) = value.and_then(Value::as_object_mut) {
-        vector.insert("z".to_owned(), json!(0));
-    }
 }
 
 fn error(status: StatusCode, message: &str) -> Response {
